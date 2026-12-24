@@ -80,8 +80,8 @@ async function main() {
   check('A lihat B keluar (sisa 1)', a.states.at(-1)?.players.length === 1);
   // --- Sistem update & maintenance (v1.5.9) ---
   const cfg = await (await fetch(`http://localhost:${PORT}/api/config`)).json();
-  check('config versi tampil', cfg.ok && cfg.latest_version === '1.6.0' && cfg.latest_code === 39 && cfg.maintenance === false && cfg.download_url.startsWith('https://'));
-  check('welcome membawa config', a.msgs.some(m => m.type === 'welcome' && m.config && m.config.latest_code === 39));
+  check('config versi tampil', cfg.ok && cfg.latest_version === '1.6.2' && cfg.latest_code === 41 && cfg.maintenance === false && cfg.download_url.startsWith('https://'));
+  check('welcome membawa config', a.msgs.some(m => m.type === 'welcome' && m.config && m.config.latest_code === 41));
   const noAuth = await fetch(`http://localhost:${PORT}/admin/config`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({maintenance:true}) });
   check('admin tanpa token ditolak 401', noAuth.status === 401);
   const badUrl = await fetch(`http://localhost:${PORT}/admin/config`, { method: 'POST', headers: {'Content-Type':'application/json', Authorization:'Bearer token-test-saja'}, body: JSON.stringify({download_url:'javascript:alert(1)'}) });
@@ -98,9 +98,9 @@ async function main() {
     w.onopen = () => { w.close(); res(); }; w.onerror = () => { wsRejected = true; res(); }; setTimeout(res, 1500); });
   check('koneksi WS baru ditolak saat maintenance', wsRejected);
   // pulihkan config default agar file runtime tidak mengotori run berikutnya
-  await fetch(`http://localhost:${PORT}/admin/config`, { method: 'POST', headers: {'Content-Type':'application/json', Authorization:'Bearer token-test-saja'}, body: JSON.stringify({maintenance:false, latest_version:'1.6.0', latest_code:39, min_code:0, message:'', maintenance_message:'Server sedang maintenance untuk update. Coba lagi sebentar ya!', download_url:'https://ambaanas25-del.itch.io/cartel-war', changelog:'Login akun opsional via kode email; guest tetap bisa main. Profil, skin, dan role tersimpan.'}) });
+  await fetch(`http://localhost:${PORT}/admin/config`, { method: 'POST', headers: {'Content-Type':'application/json', Authorization:'Bearer token-test-saja'}, body: JSON.stringify({maintenance:false, latest_version:'1.6.2', latest_code:41, min_code:0, message:'', maintenance_message:'Server sedang maintenance untuk update. Coba lagi sebentar ya!', download_url:'https://ambaanas25-del.itch.io/cartel-war', changelog:'Login akun opsional via kode email; guest tetap bisa main. Profil, skin, dan role tersimpan.'}) });
   const cfg2 = await (await fetch(`http://localhost:${PORT}/api/config`)).json();
-  check('config pulih default', cfg2.maintenance === false && cfg2.latest_code === 39 && cfg2.min_code === 0);
+  check('config pulih default', cfg2.maintenance === false && cfg2.latest_code === 41 && cfg2.min_code === 0);
 
   // --- Akun opsional email OTP + profil + guest ---
   const reqCode = await (await fetch(`http://localhost:${PORT}/auth/request-code`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'Tester@Example.com'})})).json();
