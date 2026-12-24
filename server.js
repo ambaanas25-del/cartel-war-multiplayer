@@ -21,6 +21,16 @@ const BUILDINGS = [
   { x: 420, y: 760, w: 260, h: 140, label: 'GUDANG',           c: '#3d3423' },
   { x: 1020,y: 770, w: 280, h: 140, label: 'ARENA TARUNG',     c: '#2a1a3d' },
 ];
+const ROLES = {
+  warga:{label:'🧑 Warga',salary:50}, polisi:{label:'🚔 Polisi',salary:120},
+  mekanik:{label:'🔧 Mekanik',salary:100}, pedagang:{label:'🛒 Pedagang',salary:110},
+  sopir:{label:'🚕 Sopir Taksi',salary:90}, kartel:{label:'👑 Kartel',salary:150},
+};
+const EMOTES = {wave:'👋 Melambai',dance:'💃 Joget',salute:'🫡 Hormat',point:'👉 Menunjuk',laugh:'😂 Tertawa',handsup:'🙌 Angkat Tangan'};
+// dmg cap + range + min interval per indeks senjata Godot (anti-cheat dasar)
+const WEAPONS_MP = [
+ {dmg:50,range:85,ms:200},{dmg:28,range:70,ms:70},{dmg:60,range:115,ms:100},
+ {dmg:95,range:45,ms:700},{dmg:330,range:205,ms:1300}];
 const SKINS = {
   adrian:   { label: 'Adrian — Jas Hitam', color: '#f5c542' },
   rafael:   { label: 'Don Rafael', color: '#e74c3c' },
@@ -122,16 +132,18 @@ server.on('upgrade', (req, socket) => {
   const name = sanitize(url.searchParams.get('name') || 'Pemain', 16) || 'Pemain';
   const skinParam = sanitize(url.searchParams.get('skin') || 'adrian', 16).toLowerCase();
   const skin = Object.prototype.hasOwnProperty.call(SKINS, skinParam) ? skinParam : 'adrian';
+  const roleParam = sanitize(url.searchParams.get('role') || 'warga', 16).toLowerCase();
+  const role = Object.prototype.hasOwnProperty.call(ROLES, roleParam) ? roleParam : 'warga';
   const room = getRoom(roomName);
   const [sx, sy] = spawnPoint();
   const player = {
     id: nextId++, name, x: sx, y: sy, angle: 0, hp: 100, score: 0,
-    skin, color: SKINS[skin].color, pos3: null,
+    skin, color: SKINS[skin].color, pos3: null, role, hp3: 100, emote: null, emoteUntil: 0, lastHit: 0,
     input: { dx: 0, dy: 0, aim: 0, shoot: false }, lastShot: 0, ws,
   };
   room.players.set(player.id, player);
-  ws.send({ type: 'welcome', id: player.id, room: roomName, skin, world: WORLD, buildings: BUILDINGS });
-  broadcast(room, { type: 'chat', system: true, text: `👑 ${name} (${SKINS[skin].label}) masuk ke room ${roomName}` });
+  ws.send({ type: 'welcome', id: player.id, room: roomName, skin, role, roles: ROLES, emotes: EMOTES, world: WORLD, buildings: BUILDINGS });
+  broadcast(room, { type: 'chat', system: true, text: `👑 ${name} (${SKINS[skin].label} • ${ROLES[role].label}) masuk ke room ${roomName}` });
   console.log(`[+] ${name} (#${player.id}) room=${roomName} total=${room.players.size}`);
 
   ws.onmessage = (raw) => {
@@ -144,16 +156,74 @@ server.on('upgrade', (req, socket) => {
     } else if (m.type === 'pos') {
       // Posisi 3D dari client Godot (APK). Client web 2D tidak mengirim ini.
       const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, +v || 0));
-      const anims = ['idle', 'walk', 'run', 'aim'];
+      const anims = ['idle', 'walk', 'run', 'aim', 'drive'];
+      const vehFiles = ['car_sedan','suv','pickup_truck','sports_car','truck','police_car','mobil_kartel','heli','boat'];
+      let veh = null;
+      if (m.veh && vehFiles.includes(m.veh.file)) veh = {
+        file: m.veh.file, x: +clamp(m.veh.x,-500,500).toFixed(2), y: +clamp(m.veh.y,-5,80).toFixed(2),
+        z: +clamp(m.veh.z,-500,500).toFixed(2), ry: +clamp(m.veh.ry,-7,7).toFixed(3),
+        speed: +clamp(m.veh.speed,-60,60).toFixed(1) };
       player.pos3 = {
         x: +clamp(m.x, -500, 500).toFixed(2), y: +clamp(m.y, -5, 80).toFixed(2),
         z: +clamp(m.z, -500, 500).toFixed(2), ry: +clamp(m.ry, -7, 7).toFixed(3),
         anim: anims.includes(m.anim) ? m.anim : 'idle',
         city: Math.max(0, Math.min(4, parseInt(m.city) || 0)),
+        hp: Math.max(0, Math.min(100, +m.hp || 100)),
+        weapon: Math.max(0, Math.min(4, parseInt(m.weapon) || 0)), veh,
       };
+      // HP lokal (heal/respawn) menyelaraskan HP server, tapi tidak bisa
+      // naik di tengah baku tembak lebih cepat dari heal wajar: terima apa adanya
+      // hanya bila selisih besar ke atas setelah mati (respawn) atau turun (damage lokal).
+      if (player.pos3.hp < player.hp3 || player.hp3 <= 0) player.hp3 = player.pos3.hp;
     } else if (m.type === 'chat') {
       const text = sanitize(m.text, 160);
-      if (text) broadcast(room, { type: 'chat', from: player.name, color: player.color, text });
+      if (!text) return;
+      const scope = m.scope === 'near' ? 'near' : 'global';
+      const msg = { type: 'chat', from: player.name, fromId: player.id, color: player.color, role: player.role, scope, text };
+      if (scope === 'global' || !player.pos3) broadcast(room, msg);
+      else for (const q of room.players.values()) {
+        if (q.id === player.id || (q.pos3 && q.pos3.city === player.pos3.city &&
+            Math.hypot(q.pos3.x-player.pos3.x, q.pos3.z-player.pos3.z) <= 40)) q.ws.send(msg);
+      }
+    } else if (m.type === 'emote') {
+      const e = sanitize(m.emote, 16).toLowerCase();
+      if (!Object.prototype.hasOwnProperty.call(EMOTES, e)) return;
+      player.emote = e; player.emoteUntil = Date.now() + 3000;
+      broadcast(room, { type:'emote', fromId: player.id, from: player.name, emote: e, label: EMOTES[e] });
+    } else if (m.type === 'role') {
+      const r = sanitize(m.role, 16).toLowerCase();
+      if (!Object.prototype.hasOwnProperty.call(ROLES, r)) return;
+      player.role = r;
+      broadcast(room, { type:'chat', system:true, text:`🎭 ${player.name} sekarang berperan sebagai ${ROLES[r].label}` });
+    } else if (m.type === 'shot') {
+      const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,+v||0));
+      const msg={type:'shot',fromId:player.id,from:player.name,weapon:Math.max(0,Math.min(4,parseInt(m.weapon)||0)),
+        fx:+clamp(m.fx,-500,500).toFixed(2),fy:+clamp(m.fy,-5,80).toFixed(2),fz:+clamp(m.fz,-500,500).toFixed(2),
+        tx:+clamp(m.tx,-500,500).toFixed(2),ty:+clamp(m.ty,-5,80).toFixed(2),tz:+clamp(m.tz,-500,500).toFixed(2),
+        city: player.pos3?player.pos3.city:0};
+      for (const q of room.players.values()) if (q.id!==player.id) q.ws.send(msg);
+    } else if (m.type === 'hit') {
+      // Klaim hit divalidasi server: kota sama, jarak <= range senjata,
+      // rate limit, damage di-cap tabel senjata (headshot x1.8).
+      const target = room.players.get(parseInt(m.target));
+      const w = WEAPONS_MP[Math.max(0,Math.min(4,parseInt(m.weapon)||0))];
+      const now = Date.now();
+      if (!target || target.id===player.id || !player.pos3 || !target.pos3) return;
+      if (player.pos3.city !== target.pos3.city) return;
+      if (now - player.lastHit < w.ms) return;
+      const dist = Math.hypot(target.pos3.x-player.pos3.x, target.pos3.z-player.pos3.z);
+      if (dist > w.range + 5) return;
+      player.lastHit = now;
+      const dmg = Math.min(w.dmg * (m.head ? 1.8 : 1), Math.max(1, +m.dmg || w.dmg));
+      target.hp3 = Math.max(0, target.hp3 - dmg);
+      const dead = target.hp3 <= 0;
+      broadcast(room, { type:'damage', fromId:player.id, from:player.name, targetId:target.id,
+        target:target.name, dmg:Math.round(dmg), head:!!m.head, hp:Math.round(target.hp3), dead });
+      if (dead) {
+        player.score++;
+        broadcast(room, { type:'chat', system:true, text:`💀 ${player.name} (${ROLES[player.role].label}) mengalahkan ${target.name} (${ROLES[target.role].label})` });
+        target.hp3 = 100; // respawn di client korban
+      }
     }
   };
   ws.onclose = () => {
@@ -215,7 +285,7 @@ setInterval(() => {
     });
     broadcast(room, {
       type: 'state',
-      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, x: Math.round(p.x), y: Math.round(p.y), angle: +p.angle.toFixed(2), hp: p.hp, score: p.score, color: p.color, skin: p.skin, pos3: p.pos3 })),
+      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, x: Math.round(p.x), y: Math.round(p.y), angle: +p.angle.toFixed(2), hp: p.hp, score: p.score, color: p.color, skin: p.skin, role: p.role, hp3: Math.round(p.hp3), emote: (p.emote && Date.now()<p.emoteUntil)?p.emote:null, pos3: p.pos3 })),
       bullets: room.bullets.map(b => ({ x: Math.round(b.x), y: Math.round(b.y) })),
     });
   }

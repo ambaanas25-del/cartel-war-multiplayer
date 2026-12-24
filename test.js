@@ -14,13 +14,13 @@ async function main() {
   check('halaman client ter-serve', page.includes('CARTEL WAR'));
   check('picker skin tampil', page.includes('Pilih skin karaktermu') && page.includes('Emas Mahkota') && page.includes('Don Santiago'));
 
-  const mk = (name, skin='adrian') => new Promise((res, rej) => {
-    const ws = new WebSocket(`ws://localhost:${PORT}/ws?room=test-room&name=${name}&skin=${skin}`);
+  const mk = (name, skin='adrian', role='warga') => new Promise((res, rej) => {
+    const ws = new WebSocket(`ws://localhost:${PORT}/ws?room=test-room&name=${name}&skin=${skin}&role=${role}`);
     const c = { ws, msgs: [], states: [] };
     ws.onmessage = e => { const m = JSON.parse(e.data); c.msgs.push(m); if (m.type === 'state') c.states.push(m); };
     ws.onopen = () => res(c); ws.onerror = rej;
   });
-  const a = await mk('Ardian', 'emas'), b = await mk('Rival', 'santiago');
+  const a = await mk('Ardian', 'emas', 'kartel'), b = await mk('Rival', 'santiago', 'polisi');
   await sleep(300);
   check('welcome diterima A', a.msgs.some(m => m.type === 'welcome'));
   check('A lihat 2 pemain', a.states.at(-1)?.players.length === 2);
@@ -41,6 +41,40 @@ async function main() {
   await sleep(250);
   const p3 = b.states.at(-1)?.players.find(p => p.name === 'Ardian')?.pos3;
   check('pos3 Godot terlihat di B', !!p3 && p3.x === 12.5 && p3.z === 24 && p3.anim === 'run');
+  // --- GTA RP: role, kendaraan, emote, chat proximity, hit/HP ---
+  check('role Ardian kartel terlihat B', b.states.at(-1)?.players.find(p=>p.name==='Ardian')?.role==='kartel');
+  check('role Rival polisi terlihat A', a.states.at(-1)?.players.find(p=>p.name==='Rival')?.role==='polisi');
+  a.ws.send(JSON.stringify({type:'pos',x:0,y:0.2,z:0,ry:0,anim:'drive',city:0,hp:100,weapon:2,veh:{file:'sports_car',x:0,y:0.2,z:0,ry:1.2,speed:18}}));
+  b.ws.send(JSON.stringify({type:'pos',x:10,y:0.2,z:0,ry:0,anim:'idle',city:0,hp:100,weapon:0}));
+  await sleep(300);
+  const veh=b.states.at(-1)?.players.find(p=>p.name==='Ardian')?.pos3?.veh;
+  check('kendaraan remote terlihat B', !!veh && veh.file==='sports_car' && veh.speed===18);
+  a.ws.send(JSON.stringify({type:'emote',emote:'dance'})); await sleep(250);
+  check('emote sampai B', b.msgs.some(m=>m.type==='emote'&&m.emote==='dance'&&m.from==='Ardian'));
+  check('emote di state', b.states.at(-1)?.players.find(p=>p.name==='Ardian')?.emote==='dance');
+  a.ws.send(JSON.stringify({type:'chat',scope:'near',text:'Halo dekat!'})); await sleep(250);
+  check('chat proximity dekat sampai B (10m)', b.msgs.some(m=>m.type==='chat'&&m.text==='Halo dekat!'&&m.scope==='near'));
+  b.ws.send(JSON.stringify({type:'pos',x:300,y:0.2,z:0,ry:0,anim:'idle',city:0,hp:100,weapon:0}));
+  await sleep(200);
+  a.ws.send(JSON.stringify({type:'chat',scope:'near',text:'Halo jauh!'})); await sleep(250);
+  check('chat proximity jauh TIDAK sampai B (300m)', !b.msgs.some(m=>m.type==='chat'&&m.text==='Halo jauh!'));
+  b.ws.send(JSON.stringify({type:'pos',x:10,y:0.2,z:0,ry:0,anim:'idle',city:0,hp:100,weapon:0}));
+  await sleep(200);
+  const ardId=b.states.at(-1).players.find(p=>p.name==='Ardian').id;
+  const rivId=a.states.at(-1).players.find(p=>p.name==='Rival').id;
+  a.ws.send(JSON.stringify({type:'shot',weapon:2,fx:0,fy:1.4,fz:0,tx:10,ty:1.2,tz:0})); await sleep(200);
+  check('shot tracer sampai B', b.msgs.some(m=>m.type==='shot'&&m.from==='Ardian'));
+  a.ws.send(JSON.stringify({type:'hit',target:rivId,weapon:2,dmg:9999,head:false}));
+  a.ws.send(JSON.stringify({type:'hit',target:rivId,weapon:2,dmg:60})); await sleep(300);
+  const dmgMsg=b.msgs.find(m=>m.type==='damage'&&m.target==='Rival');
+  check('hit valid damage di-cap server (<=60)', !!dmgMsg && dmgMsg.dmg<=60 && dmgMsg.hp===100-dmgMsg.dmg);
+  check('HP Rival turun di state A', a.states.at(-1)?.players.find(p=>p.name==='Rival')?.hp3===dmgMsg.hp);
+  check('hit rate-limit ditolak (spam)', b.msgs.filter(m=>m.type==='damage').length===1);
+  await sleep(200);
+  a.ws.send(JSON.stringify({type:'hit',target:rivId,weapon:2,dmg:60,head:true})); await sleep(300);
+  check('hit kedua mematikan + skor', b.msgs.some(m=>m.type==='damage'&&m.dead===true) && a.states.at(-1)?.players.find(p=>p.name==='Ardian')?.score>=1);
+  b.ws.send(JSON.stringify({type:'role',role:'mekanik'})); await sleep(250);
+  check('ganti role mekanik terlihat A', a.states.at(-1)?.players.find(p=>p.name==='Rival')?.role==='mekanik');
   c.ws.close(); await sleep(250);
   b.ws.close(); await sleep(250);
   check('A lihat B keluar (sisa 1)', a.states.at(-1)?.players.length === 1);
