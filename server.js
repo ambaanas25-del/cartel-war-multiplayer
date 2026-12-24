@@ -126,7 +126,7 @@ server.on('upgrade', (req, socket) => {
   const [sx, sy] = spawnPoint();
   const player = {
     id: nextId++, name, x: sx, y: sy, angle: 0, hp: 100, score: 0,
-    skin, color: SKINS[skin].color,
+    skin, color: SKINS[skin].color, pos3: null,
     input: { dx: 0, dy: 0, aim: 0, shoot: false }, lastShot: 0, ws,
   };
   room.players.set(player.id, player);
@@ -141,6 +141,16 @@ server.on('upgrade', (req, socket) => {
       player.input.dy = Math.max(-1, Math.min(1, +m.dy || 0));
       player.input.aim = +m.aim || 0;
       player.input.shoot = !!m.shoot;
+    } else if (m.type === 'pos') {
+      // Posisi 3D dari client Godot (APK). Client web 2D tidak mengirim ini.
+      const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, +v || 0));
+      const anims = ['idle', 'walk', 'run', 'aim'];
+      player.pos3 = {
+        x: +clamp(m.x, -500, 500).toFixed(2), y: +clamp(m.y, -5, 80).toFixed(2),
+        z: +clamp(m.z, -500, 500).toFixed(2), ry: +clamp(m.ry, -7, 7).toFixed(3),
+        anim: anims.includes(m.anim) ? m.anim : 'idle',
+        city: Math.max(0, Math.min(4, parseInt(m.city) || 0)),
+      };
     } else if (m.type === 'chat') {
       const text = sanitize(m.text, 160);
       if (text) broadcast(room, { type: 'chat', from: player.name, color: player.color, text });
@@ -205,7 +215,7 @@ setInterval(() => {
     });
     broadcast(room, {
       type: 'state',
-      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, x: Math.round(p.x), y: Math.round(p.y), angle: +p.angle.toFixed(2), hp: p.hp, score: p.score, color: p.color, skin: p.skin })),
+      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, x: Math.round(p.x), y: Math.round(p.y), angle: +p.angle.toFixed(2), hp: p.hp, score: p.score, color: p.color, skin: p.skin, pos3: p.pos3 })),
       bullets: room.bullets.map(b => ({ x: Math.round(b.x), y: Math.round(b.y) })),
     });
   }

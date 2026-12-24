@@ -37,6 +37,10 @@ async function main() {
   check('chat sampai ke B', b.msgs.some(m => m.type === 'chat' && m.text === 'Halo dari Ardian!'));
   const c = await mk('Penyusup', 'skin-ngawur'); await sleep(250);
   check('skin tidak valid fallback ke adrian', a.states.at(-1)?.players.find(p => p.name === 'Penyusup')?.skin === 'adrian');
+  a.ws.send(JSON.stringify({ type: 'pos', x: 12.5, y: 0.2, z: 24, ry: 3.14, anim: 'run', city: 0 }));
+  await sleep(250);
+  const p3 = b.states.at(-1)?.players.find(p => p.name === 'Ardian')?.pos3;
+  check('pos3 Godot terlihat di B', !!p3 && p3.x === 12.5 && p3.z === 24 && p3.anim === 'run');
   c.ws.close(); await sleep(250);
   b.ws.close(); await sleep(250);
   check('A lihat B keluar (sisa 1)', a.states.at(-1)?.players.length === 1);
