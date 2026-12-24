@@ -1,0 +1,1 @@
+{"description":"CARTEL WAR prototype multiplayer web (WebSocket, zero dependency)","engines":{"node":">=18"},"main":"server.js","name":"cartel-war-multiplayer","scripts":{"start":"node server.js","test":"node test.js"},"version":"0.1.0"}

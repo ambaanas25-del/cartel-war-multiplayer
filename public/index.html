@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>CARTEL WAR — Multiplayer Prototype</title>
+<style>
+  * { box-sizing: border-box; margin: 0; font-family: system-ui, sans-serif; }
+  body { background: #0b0b10; color: #eee; overflow: hidden; }
+  #game { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  #join { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+          background: radial-gradient(ellipse at center, #2a0f14 0%, #0b0b10 70%); z-index: 10; }
+  .card { background: #15151f; border: 2px solid #f5c542; border-radius: 16px; padding: 28px; width: min(92vw, 380px); text-align: center; }
+  .card h1 { color: #f5c542; letter-spacing: 2px; font-size: 30px; }
+  .card p { color: #aaa; font-size: 13px; margin: 6px 0 18px; }
+  .card input { width: 100%; padding: 12px; margin: 6px 0; border-radius: 10px; border: 1px solid #444;
+                background: #0e0e16; color: #fff; font-size: 16px; }
+  .card button { width: 100%; padding: 14px; margin-top: 12px; border: 0; border-radius: 10px;
+                 background: #f5c542; color: #111; font-size: 17px; font-weight: 800; cursor: pointer; }
+  #hud { position: fixed; top: 10px; left: 10px; z-index: 5; background: rgba(10,10,16,.72);
+         border: 1px solid #f5c54266; border-radius: 12px; padding: 10px 14px; font-size: 13px; display: none; }
+  #hud b { color: #f5c542; }
+  #chatbox { position: fixed; left: 10px; bottom: 10px; width: min(78vw, 340px); z-index: 5; display: none; }
+  #chatlog { height: 130px; overflow-y: auto; background: rgba(10,10,16,.65); border-radius: 10px;
+             padding: 8px 10px; font-size: 13px; margin-bottom: 6px; }
+  #chatlog .sys { color: #f5c542; }
+  #chatrow { display: flex; gap: 6px; }
+  #chatinput { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid #555; background: rgba(14,14,22,.9); color: #fff; }
+  #chatsend { padding: 10px 16px; border: 0; border-radius: 10px; background: #f5c542; font-weight: 700; cursor: pointer; }
+  #fire { position: fixed; right: 22px; bottom: 90px; width: 84px; height: 84px; border-radius: 50%;
+          background: rgba(231,76,60,.75); border: 3px solid #fff3; color: #fff; font-weight: 800; z-index: 5; display: none; }
+  #hint { position: fixed; right: 10px; top: 10px; z-index: 5; font-size: 12px; color: #ccc;
+          background: rgba(10,10,16,.6); padding: 8px 10px; border-radius: 10px; display: none; text-align: right; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="join">
+  <div class="card">
+    <h1>👑 CARTEL WAR</h1>
+    <p>Prototype Multiplayer Web — Ardian Studio<br>Gerak &amp; tembak real-time bareng pemain lain</p>
+    <input id="name" placeholder="Nama kamu" maxlength="16">
+    <input id="room" placeholder="Nama room (mis. san-valleria)" maxlength="24" value="san-valleria">
+    <button id="play">▶ MAIN SEKARANG</button>
+    <p style="margin-top:14px">Test 2 tab: buka halaman ini di tab kedua,<br>pakai nama beda, room yang sama.</p>
+  </div>
+</div>
+
+<div id="hud"></div>
+<div id="hint">WASD / panah: gerak<br>Mouse: arah bidik · Klik / Spasi: tembak<br>HP: sentuh &amp; seret kiri = joystick</div>
+<button id="fire">TEMBAK</button>
+<div id="chatbox">
+  <div id="chatlog"></div>
+  <div id="chatrow"><input id="chatinput" placeholder="Chat… (Enter)" maxlength="160"><button id="chatsend">Kirim</button></div>
+</div>
+
+<script>
+const cv = document.getElementById('game'), ctx = cv.getContext('2d');
+let W, H; function resize(){ W = cv.width = innerWidth; H = cv.height = innerHeight; } addEventListener('resize', resize); resize();
+
+let ws = null, myId = null, world = { w: 1600, h: 1000 }, buildings = [];
+let players = [], bullets = [], renderPos = {};
+const keys = {}; let mouse = { x: 0, y: 0, down: false };
+let joy = { active: false, id: null, ox: 0, oy: 0, dx: 0, dy: 0 };
+let fireTouch = false;
+
+addEventListener('keydown', e => { if (document.activeElement.id !== 'chatinput') keys[e.key.toLowerCase()] = true; });
+addEventListener('keyup',   e => keys[e.key.toLowerCase()] = false);
+cv.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+cv.addEventListener('mousedown', () => mouse.down = true);
+addEventListener('mouseup', () => mouse.down = false);
+cv.addEventListener('touchstart', e => { for (const t of e.changedTouches) if (t.clientX < W/2 && !joy.active) { joy = { active:true, id:t.identifier, ox:t.clientX, oy:t.clientY, dx:0, dy:0 }; } }, { passive:true });
+cv.addEventListener('touchmove', e => { for (const t of e.changedTouches) if (joy.active && t.identifier === joy.id) { joy.dx = (t.clientX-joy.ox)/45; joy.dy = (t.clientY-joy.oy)/45; const m = Math.hypot(joy.dx,joy.dy); if (m>1){joy.dx/=m;joy.dy/=m;} } }, { passive:true });
+const endTouch = e => { for (const t of e.changedTouches) if (t.identifier === joy.id) joy.active = false, joy.dx = joy.dy = 0; };
+cv.addEventListener('touchend', endTouch); cv.addEventListener('touchcancel', endTouch);
+const fireBtn = document.getElementById('fire');
+fireBtn.addEventListener('touchstart', e => { e.preventDefault(); fireTouch = true; });
+fireBtn.addEventListener('touchend', () => fireTouch = false);
+
+function logChat(html) { const el = document.getElementById('chatlog'); el.innerHTML += html + '<br>'; el.scrollTop = el.scrollHeight; }
+function esc(s){ return s.replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])); }
+
+document.getElementById('play').onclick = () => {
+  const name = document.getElementById('name').value.trim() || 'Pemain' + Math.floor(Math.random()*99);
+  const room = (document.getElementById('room').value.trim() || 'san-valleria').toLowerCase();
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(`${proto}//${location.host}/ws?room=${encodeURIComponent(room)}&name=${encodeURIComponent(name)}`);
+  ws.onopen = () => {
+    document.getElementById('join').style.display = 'none';
+    for (const id of ['hud','chatbox','hint']) document.getElementById(id).style.display = 'block';
+    if ('ontouchstart' in window) fireBtn.style.display = 'block';
+    logChat('<span class="sys">Terhubung! Room: ' + esc(room) + '</span>');
+  };
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.type === 'welcome') { myId = m.id; world = m.world; buildings = m.buildings; }
+    else if (m.type === 'state') { players = m.players; bullets = m.bullets; updateHud(); }
+    else if (m.type === 'chat') logChat(m.system ? `<span class="sys">${esc(m.text)}</span>`
+      : `<b style="color:${m.color}">${esc(m.from)}:</b> ${esc(m.text)}`);
+  };
+  ws.onclose = () => logChat('<span class="sys">Koneksi terputus. Refresh untuk gabung lagi.</span>');
+};
+function sendChat() {
+  const inp = document.getElementById('chatinput');
+  if (ws && inp.value.trim()) ws.send(JSON.stringify({ type: 'chat', text: inp.value.trim() }));
+  inp.value = ''; inp.blur();
+}
+document.getElementById('chatsend').onclick = sendChat;
+document.getElementById('chatinput').addEventListener('keydown', e => { if (e.key === 'Enter') sendChat(); e.stopPropagation(); });
+
+function updateHud() {
+  const me = players.find(p => p.id === myId);
+  document.getElementById('hud').innerHTML =
+    `<b>👑 CARTEL WAR MP</b> · ${players.length} pemain online` +
+    (me ? `<br>HP ${me.hp} · Skor ${me.score}` : '') +
+    '<br>' + players.slice().sort((a,b)=>b.score-a.score).map(p => `${esc(p.name)}: ${p.score}`).join(' · ');
+}
+
+// send input 20x/detik
+setInterval(() => {
+  if (!ws || ws.readyState !== 1 || myId === null) return;
+  let dx = (keys['d']||keys['arrowright']?1:0) - (keys['a']||keys['arrowleft']?1:0);
+  let dy = (keys['s']||keys['arrowdown']?1:0) - (keys['w']||keys['arrowup']?1:0);
+  if (joy.active) { dx = joy.dx; dy = joy.dy; }
+  const me = renderPos[myId];
+  let aim = me ? Math.atan2(mouse.y - H/2, mouse.x - W/2) : 0;
+  if (joy.active && (dx || dy)) aim = Math.atan2(dy, dx);
+  ws.send(JSON.stringify({ type: 'input', dx, dy, aim, shoot: mouse.down || !!keys[' '] || fireTouch }));
+}, 50);
+
+// ---------- render ----------
+function draw() {
+  requestAnimationFrame(draw);
+  ctx.fillStyle = '#14141c'; ctx.fillRect(0, 0, W, H);
+  const me = players.find(p => p.id === myId);
+  const cam = me ? (renderPos[myId] || me) : { x: world.w/2, y: world.h/2 };
+  const ox = W/2 - cam.x, oy = H/2 - cam.y;
+  // tanah + jalan grid
+  ctx.fillStyle = '#1c1c28'; ctx.fillRect(ox, oy, world.w, world.h);
+  ctx.strokeStyle = '#2e2e42'; ctx.lineWidth = 26;
+  for (let x = 0; x <= world.w; x += 200) { ctx.beginPath(); ctx.moveTo(ox+x, oy); ctx.lineTo(ox+x, oy+world.h); ctx.stroke(); }
+  for (let y = 0; y <= world.h; y += 200) { ctx.beginPath(); ctx.moveTo(ox, oy+y); ctx.lineTo(ox+world.w, oy+y); ctx.stroke(); }
+  ctx.strokeStyle = '#f5c54255'; ctx.lineWidth = 2; ctx.setLineDash([14, 14]);
+  for (let x = 0; x <= world.w; x += 200) { ctx.beginPath(); ctx.moveTo(ox+x, oy); ctx.lineTo(ox+x, oy+world.h); ctx.stroke(); }
+  for (let y = 0; y <= world.h; y += 200) { ctx.beginPath(); ctx.moveTo(ox, oy+y); ctx.lineTo(ox+world.w, oy+y); ctx.stroke(); }
+  ctx.setLineDash([]);
+  // bangunan
+  for (const b of buildings) {
+    ctx.fillStyle = b.c; ctx.fillRect(ox+b.x, oy+b.y, b.w, b.h);
+    ctx.strokeStyle = '#f5c54288'; ctx.lineWidth = 2; ctx.strokeRect(ox+b.x, oy+b.y, b.w, b.h);
+    ctx.fillStyle = '#f5c542'; ctx.font = 'bold 15px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(b.label, ox+b.x+b.w/2, oy+b.y+26);
+    ctx.fillStyle = '#ffffff22';
+    for (let wx = b.x+16; wx < b.x+b.w-20; wx += 34) for (let wy = b.y+42; wy < b.y+b.h-24; wy += 34) ctx.fillRect(ox+wx, oy+wy, 18, 20);
+  }
+  // peluru
+  ctx.fillStyle = '#ffe27a';
+  for (const b of bullets) { ctx.beginPath(); ctx.arc(ox+b.x, oy+b.y, 3.5, 0, 7); ctx.fill(); }
+  // pemain (interpolasi halus)
+  for (const p of players) {
+    const r = renderPos[p.id] || (renderPos[p.id] = { x: p.x, y: p.y });
+    r.x += (p.x - r.x) * 0.35; r.y += (p.y - r.y) * 0.35;
+    const x = ox + r.x, y = oy + r.y;
+    ctx.save(); ctx.translate(x, y);
+    ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.beginPath(); ctx.ellipse(0, 14, 16, 6, 0, 0, 7); ctx.fill();
+    ctx.rotate(p.angle);
+    ctx.fillStyle = '#222'; ctx.fillRect(12, -3, 24, 6);           // senjata
+    ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(0, 0, 15, 0, 7); ctx.fill(); // badan/jas
+    ctx.fillStyle = '#f1c27d'; ctx.beginPath(); ctx.arc(3, 0, 8, 0, 7); ctx.fill();  // kepala
+    ctx.fillStyle = '#111'; ctx.fillRect(6, -6, 6, 12);            // kacamata
+    ctx.restore();
+    if (p.id === myId) { ctx.strokeStyle = '#f5c542'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 21, 0, 7); ctx.stroke(); }
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 13px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(p.name, x, y - 28);
+    ctx.fillStyle = '#000a'; ctx.fillRect(x-20, y-24, 40, 6);
+    ctx.fillStyle = p.hp > 40 ? '#2ecc71' : '#e74c3c'; ctx.fillRect(x-20, y-24, 40*p.hp/100, 6);
+  }
+  // joystick visual
+  if (joy.active) {
+    ctx.strokeStyle = '#fff8'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(joy.ox, joy.oy, 48, 0, 7); ctx.stroke();
+    ctx.fillStyle = '#f5c542aa'; ctx.beginPath(); ctx.arc(joy.ox + joy.dx*40, joy.oy + joy.dy*40, 22, 0, 7); ctx.fill();
+  }
+  // minimap
+  const mw = 150, mh = mw * world.h / world.w, mx = W - mw - 12, my = H - mh - 12;
+  ctx.fillStyle = 'rgba(8,8,14,.75)'; ctx.fillRect(mx, my, mw, mh);
+  ctx.strokeStyle = '#f5c54266'; ctx.strokeRect(mx, my, mw, mh);
+  for (const p of players) { ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(mx + p.x/world.w*mw, my + p.y/world.h*mh, p.id===myId?4:3, 0, 7); ctx.fill(); }
+}
+draw();
+</script>
+</body>
+</html>
