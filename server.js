@@ -21,7 +21,16 @@ const BUILDINGS = [
   { x: 420, y: 760, w: 260, h: 140, label: 'GUDANG',           c: '#3d3423' },
   { x: 1020,y: 770, w: 280, h: 140, label: 'ARENA TARUNG',     c: '#2a1a3d' },
 ];
-const COLORS = ['#f5c542','#e74c3c','#3498db','#2ecc71','#e67e22','#9b59b6','#1abc9c','#fd79a8'];
+const SKINS = {
+  adrian:   { label: 'Adrian — Jas Hitam', color: '#f5c542' },
+  rafael:   { label: 'Don Rafael', color: '#e74c3c' },
+  toro:     { label: 'El Toro', color: '#e67e22' },
+  viktor:   { label: 'Viktor Black', color: '#9b59b6' },
+  carlos:   { label: 'Carlos Veyra', color: '#1abc9c' },
+  santiago: { label: 'Don Santiago', color: '#fd79a8' },
+  polisi:   { label: 'Polisi San Valleria', color: '#3498db' },
+  emas:     { label: 'Emas Mahkota', color: '#ffd700' },
+};
 
 // ---------- HTTP ----------
 const server = http.createServer((req, res) => {
@@ -111,16 +120,18 @@ server.on('upgrade', (req, socket) => {
   const ws = new WSConn(socket);
   const roomName = sanitize(url.searchParams.get('room') || 'san-valleria', 24).toLowerCase() || 'san-valleria';
   const name = sanitize(url.searchParams.get('name') || 'Pemain', 16) || 'Pemain';
+  const skinParam = sanitize(url.searchParams.get('skin') || 'adrian', 16).toLowerCase();
+  const skin = Object.prototype.hasOwnProperty.call(SKINS, skinParam) ? skinParam : 'adrian';
   const room = getRoom(roomName);
   const [sx, sy] = spawnPoint();
   const player = {
     id: nextId++, name, x: sx, y: sy, angle: 0, hp: 100, score: 0,
-    color: COLORS[(nextId - 2) % COLORS.length],
+    skin, color: SKINS[skin].color,
     input: { dx: 0, dy: 0, aim: 0, shoot: false }, lastShot: 0, ws,
   };
   room.players.set(player.id, player);
-  ws.send({ type: 'welcome', id: player.id, room: roomName, world: WORLD, buildings: BUILDINGS });
-  broadcast(room, { type: 'chat', system: true, text: `👑 ${name} masuk ke room ${roomName}` });
+  ws.send({ type: 'welcome', id: player.id, room: roomName, skin, world: WORLD, buildings: BUILDINGS });
+  broadcast(room, { type: 'chat', system: true, text: `👑 ${name} (${SKINS[skin].label}) masuk ke room ${roomName}` });
   console.log(`[+] ${name} (#${player.id}) room=${roomName} total=${room.players.size}`);
 
   ws.onmessage = (raw) => {
@@ -194,7 +205,7 @@ setInterval(() => {
     });
     broadcast(room, {
       type: 'state',
-      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, x: Math.round(p.x), y: Math.round(p.y), angle: +p.angle.toFixed(2), hp: p.hp, score: p.score, color: p.color })),
+      players: [...room.players.values()].map(p => ({ id: p.id, name: p.name, x: Math.round(p.x), y: Math.round(p.y), angle: +p.angle.toFixed(2), hp: p.hp, score: p.score, color: p.color, skin: p.skin })),
       bullets: room.bullets.map(b => ({ x: Math.round(b.x), y: Math.round(b.y) })),
     });
   }

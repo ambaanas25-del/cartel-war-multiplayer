@@ -10,7 +10,7 @@
   #game { display: block; width: 100vw; height: 100vh; touch-action: none; }
   #join { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
           background: radial-gradient(ellipse at center, #2a0f14 0%, #0b0b10 70%); z-index: 10; }
-  .card { background: #15151f; border: 2px solid #f5c542; border-radius: 16px; padding: 28px; width: min(92vw, 380px); text-align: center; }
+  .card { background: #15151f; border: 2px solid #f5c542; border-radius: 16px; padding: 22px; width: min(94vw, 520px); max-height: 94vh; overflow-y: auto; text-align: center; }
   .card h1 { color: #f5c542; letter-spacing: 2px; font-size: 30px; }
   .card p { color: #aaa; font-size: 13px; margin: 6px 0 18px; }
   .card input { width: 100%; padding: 12px; margin: 6px 0; border-radius: 10px; border: 1px solid #444;
@@ -29,6 +29,12 @@
   #chatsend { padding: 10px 16px; border: 0; border-radius: 10px; background: #f5c542; font-weight: 700; cursor: pointer; }
   #fire { position: fixed; right: 22px; bottom: 90px; width: 84px; height: 84px; border-radius: 50%;
           background: rgba(231,76,60,.75); border: 3px solid #fff3; color: #fff; font-weight: 800; z-index: 5; display: none; }
+  .skin-title { color:#f5c542; font-weight:800; margin:14px 0 8px; text-align:left; }
+  #skins { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  .card button.skin { width:auto; margin-top:0; font-weight:700; background:#0e0e16; border:2px solid #444; border-radius:12px; padding:6px 2px; color:#eee; cursor:pointer; font-size:11px; line-height:1.15; }
+  .skin canvas { display:block; margin:0 auto 3px; }
+  .skin.selected { border-color:#f5c542; background:#2a2110; box-shadow:0 0 0 2px #f5c54255; }
+  @media (max-width:480px){ #skins{grid-template-columns:repeat(2,1fr);} }
   #hint { position: fixed; right: 10px; top: 10px; z-index: 5; font-size: 12px; color: #ccc;
           background: rgba(10,10,16,.6); padding: 8px 10px; border-radius: 10px; display: none; text-align: right; }
 </style>
@@ -42,6 +48,8 @@
     <p>Prototype Multiplayer Web — Ardian Studio<br>Gerak &amp; tembak real-time bareng pemain lain</p>
     <input id="name" placeholder="Nama kamu" maxlength="16">
     <input id="room" placeholder="Nama room (mis. san-valleria)" maxlength="24" value="san-valleria">
+    <div class="skin-title">👑 Pilih skin karaktermu</div>
+    <div id="skins" role="radiogroup" aria-label="Pilihan skin karakter"></div>
     <button id="play">▶ MAIN SEKARANG</button>
     <p style="margin-top:14px">Test 2 tab: buka halaman ini di tab kedua,<br>pakai nama beda, room yang sama.</p>
   </div>
@@ -58,6 +66,86 @@
 <script>
 const cv = document.getElementById('game'), ctx = cv.getContext('2d');
 let W, H; function resize(){ W = cv.width = innerWidth; H = cv.height = innerHeight; } addEventListener('resize', resize); resize();
+
+
+const SKINS = [
+  { id:'adrian', label:'Adrian', sub:'Jas Hitam', emoji:'🕶️', coat:'#17171f', trim:'#f5c542', shirt:'#ffffff', tie:'#7a4a21', skinTone:'#f1c27d', hair:'#111111', accessory:'sunglasses', weapon:'#222222' },
+  { id:'rafael', label:'Don Rafael', sub:'San Valleria', emoji:'🌹', coat:'#6d1220', trim:'#f5c542', shirt:'#fff3d6', tie:'#111111', skinTone:'#d99a63', hair:'#2b1a12', accessory:'hat', weapon:'#3a3a3a' },
+  { id:'toro', label:'El Toro', sub:'Puerto Rojo', emoji:'🐂', coat:'#7a3410', trim:'#ffb347', shirt:'#f7e0b5', tie:'#8b0000', skinTone:'#b87347', hair:'#160d08', accessory:'horns', weapon:'#222222' },
+  { id:'viktor', label:'Viktor Black', sub:'Blackridge', emoji:'🖤', coat:'#241536', trim:'#b388ff', shirt:'#d9d4e8', tie:'#000000', skinTone:'#e8b98d', hair:'#050505', accessory:'mask', weapon:'#111111' },
+  { id:'carlos', label:'Carlos Veyra', sub:'Santa Esperanza', emoji:'🌿', coat:'#0d4f45', trim:'#7ff0d4', shirt:'#ffffff', tie:'#d4a017', skinTone:'#c98a5a', hair:'#20140c', accessory:'fedora', weapon:'#2f2f2f' },
+  { id:'santiago', label:'Don Santiago', sub:'Nueva Sangre', emoji:'👑', coat:'#3d0a1e', trim:'#ffd700', shirt:'#ffe9a8', tie:'#8b0000', skinTone:'#d99a63', hair:'#eeeeee', accessory:'crown', weapon:'#8a6d00' },
+  { id:'polisi', label:'Polisi', sub:'San Valleria', emoji:'🚔', coat:'#123a6d', trim:'#7ec8ff', shirt:'#d9ecff', tie:'#0b1d33', skinTone:'#e8b98d', hair:'#111111', accessory:'police', weapon:'#111111' },
+  { id:'emas', label:'Emas Mahkota', sub:'Eksklusif', emoji:'♛', coat:'#8a6500', trim:'#fff2a8', shirt:'#fff8dc', tie:'#5c3d00', skinTone:'#f1c27d', hair:'#3a2700', accessory:'crown', weapon:'#ffd700' },
+];
+const skinById = id => SKINS.find(s => s.id === id) || SKINS[0];
+let selectedSkin = localStorage.getItem('cartelWarSkin') || 'adrian';
+if (!SKINS.some(s => s.id === selectedSkin)) selectedSkin = 'adrian';
+
+function drawCharacter(g, skin, x, y, angle, scale=1) {
+  g.save(); g.translate(x, y); g.scale(scale, scale);
+  g.fillStyle='rgba(0,0,0,.45)'; g.beginPath(); g.ellipse(0,15,17,6,0,0,7); g.fill();
+  g.rotate(angle);
+  // senjata
+  g.fillStyle=skin.weapon; g.fillRect(13,-3,27,6); g.fillRect(34,-2,8,4);
+  // ekor jas di belakang + lengan
+  g.fillStyle=skin.coat; g.beginPath(); g.moveTo(-8,-11); g.lineTo(-24,-6); g.lineTo(-20,0); g.lineTo(-24,6); g.lineTo(-8,11); g.closePath(); g.fill();
+  g.strokeStyle=skin.trim; g.lineWidth=1.5; g.stroke();
+  g.fillStyle=skin.coat;
+  g.beginPath(); g.ellipse(6,-15,10,5.5,-.5,0,7); g.fill();
+  g.beginPath(); g.ellipse(6,15,10,5.5,.5,0,7); g.fill();
+  g.fillStyle=skin.skinTone;
+  g.beginPath(); g.arc(14,-13,4,0,7); g.fill();
+  g.beginPath(); g.arc(14,13,4,0,7); g.fill();
+  // mantel/jas dari atas
+  g.fillStyle=skin.coat; g.beginPath(); g.ellipse(0,0,17,15,0,0,7); g.fill();
+  g.strokeStyle=skin.trim; g.lineWidth=2.5; g.stroke();
+  // bahu + kemeja + dasi
+  g.fillStyle=skin.shirt; g.beginPath(); g.moveTo(15,0); g.lineTo(2,-7); g.lineTo(2,7); g.closePath(); g.fill();
+  g.fillStyle=skin.tie; g.beginPath(); g.moveTo(14,0); g.lineTo(4,-2.5); g.lineTo(4,2.5); g.closePath(); g.fill();
+  // kepala
+  g.fillStyle=skin.skinTone; g.beginPath(); g.arc(5,0,8.5,0,7); g.fill();
+  g.fillStyle=skin.hair; g.beginPath(); g.arc(2,0,8,Math.PI*.55,Math.PI*1.45); g.fill();
+  if (skin.accessory === 'sunglasses' || skin.accessory === 'mask') {
+    g.fillStyle='#050505'; g.fillRect(7,-6.5,5,13);
+    if (skin.accessory === 'mask') { g.fillStyle=skin.trim; g.fillRect(11,-6.5,2,13); }
+  } else if (skin.accessory === 'hat' || skin.accessory === 'fedora') {
+    g.fillStyle=skin.accessory === 'hat' ? '#2b1a12' : '#0a352e';
+    g.beginPath(); g.ellipse(1,0,12,10,0,0,7); g.fill();
+    g.fillStyle=skin.trim; g.beginPath(); g.ellipse(1,0,7,6,0,0,7); g.fill();
+  } else if (skin.accessory === 'horns') {
+    g.strokeStyle='#f5e6c8'; g.lineWidth=4; g.lineCap='round';
+    g.beginPath(); g.moveTo(-2,-7); g.quadraticCurveTo(-10,-15,-16,-13); g.stroke();
+    g.beginPath(); g.moveTo(-2,7); g.quadraticCurveTo(-10,15,-16,13); g.stroke();
+    g.fillStyle='#111'; g.fillRect(7,-6,5,12);
+  } else if (skin.accessory === 'crown') {
+    g.fillStyle='#ffd700'; g.strokeStyle='#8a6500'; g.lineWidth=1;
+    g.beginPath(); g.moveTo(-7,-8); g.lineTo(-3,-14); g.lineTo(1,-8); g.lineTo(5,-14); g.lineTo(8,-7); g.lineTo(8,7); g.lineTo(-7,7); g.closePath(); g.fill(); g.stroke();
+    g.fillStyle='#c0392b'; g.beginPath(); g.arc(1,0,2.5,0,7); g.fill();
+  } else if (skin.accessory === 'police') {
+    g.fillStyle='#0d2c52'; g.beginPath(); g.ellipse(1,0,11,9,0,0,7); g.fill();
+    g.fillStyle='#7ec8ff'; g.beginPath(); g.arc(7,0,3,0,7); g.fill();
+    g.fillStyle='#ffd700'; g.beginPath(); g.arc(-5,0,2.5,0,7); g.fill();
+  }
+  g.restore();
+}
+
+function renderSkinPicker() {
+  const box = document.getElementById('skins'); box.innerHTML='';
+  for (const skin of SKINS) {
+    const btn=document.createElement('button'); btn.type='button';
+    btn.className='skin'+(skin.id===selectedSkin?' selected':'');
+    btn.setAttribute('role','radio'); btn.setAttribute('aria-checked', skin.id===selectedSkin);
+    btn.title=skin.label+' — '+skin.sub;
+    const c=document.createElement('canvas'); c.width=72; c.height=58;
+    drawCharacter(c.getContext('2d'), skin, 32, 29, -0.65, 1.3);
+    btn.append(c, document.createTextNode(skin.emoji+' '+skin.label));
+    btn.append(document.createElement('br'), document.createTextNode(skin.sub));
+    btn.onclick=()=>{ selectedSkin=skin.id; localStorage.setItem('cartelWarSkin',skin.id); renderSkinPicker(); };
+    box.appendChild(btn);
+  }
+}
+renderSkinPicker();
 
 let ws = null, myId = null, world = { w: 1600, h: 1000 }, buildings = [];
 let players = [], bullets = [], renderPos = {};
@@ -85,12 +173,12 @@ document.getElementById('play').onclick = () => {
   const name = document.getElementById('name').value.trim() || 'Pemain' + Math.floor(Math.random()*99);
   const room = (document.getElementById('room').value.trim() || 'san-valleria').toLowerCase();
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(`${proto}//${location.host}/ws?room=${encodeURIComponent(room)}&name=${encodeURIComponent(name)}`);
+  ws = new WebSocket(`${proto}//${location.host}/ws?room=${encodeURIComponent(room)}&name=${encodeURIComponent(name)}&skin=${encodeURIComponent(selectedSkin)}`);
   ws.onopen = () => {
     document.getElementById('join').style.display = 'none';
     for (const id of ['hud','chatbox','hint']) document.getElementById(id).style.display = 'block';
     if ('ontouchstart' in window) fireBtn.style.display = 'block';
-    logChat('<span class="sys">Terhubung! Room: ' + esc(room) + '</span>');
+    logChat('<span class="sys">Terhubung! Room: ' + esc(room) + ' · Skin: ' + esc(skinById(selectedSkin).label) + '</span>');
   };
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
@@ -113,8 +201,8 @@ function updateHud() {
   const me = players.find(p => p.id === myId);
   document.getElementById('hud').innerHTML =
     `<b>👑 CARTEL WAR MP</b> · ${players.length} pemain online` +
-    (me ? `<br>HP ${me.hp} · Skor ${me.score}` : '') +
-    '<br>' + players.slice().sort((a,b)=>b.score-a.score).map(p => `${esc(p.name)}: ${p.score}`).join(' · ');
+    (me ? `<br>${skinById(me.skin).emoji} ${esc(skinById(me.skin).label)} · HP ${me.hp} · Skor ${me.score}` : '') +
+    '<br>' + players.slice().sort((a,b)=>b.score-a.score).map(p => `${skinById(p.skin).emoji} ${esc(p.name)}: ${p.score}`).join(' · ');
 }
 
 // send input 20x/detik
@@ -162,19 +250,12 @@ function draw() {
     const r = renderPos[p.id] || (renderPos[p.id] = { x: p.x, y: p.y });
     r.x += (p.x - r.x) * 0.35; r.y += (p.y - r.y) * 0.35;
     const x = ox + r.x, y = oy + r.y;
-    ctx.save(); ctx.translate(x, y);
-    ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.beginPath(); ctx.ellipse(0, 14, 16, 6, 0, 0, 7); ctx.fill();
-    ctx.rotate(p.angle);
-    ctx.fillStyle = '#222'; ctx.fillRect(12, -3, 24, 6);           // senjata
-    ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(0, 0, 15, 0, 7); ctx.fill(); // badan/jas
-    ctx.fillStyle = '#f1c27d'; ctx.beginPath(); ctx.arc(3, 0, 8, 0, 7); ctx.fill();  // kepala
-    ctx.fillStyle = '#111'; ctx.fillRect(6, -6, 6, 12);            // kacamata
-    ctx.restore();
+    drawCharacter(ctx, skinById(p.skin), x, y, p.angle, 1);
     if (p.id === myId) { ctx.strokeStyle = '#f5c542'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 21, 0, 7); ctx.stroke(); }
     ctx.fillStyle = '#fff'; ctx.font = 'bold 13px system-ui'; ctx.textAlign = 'center';
-    ctx.fillText(p.name, x, y - 28);
-    ctx.fillStyle = '#000a'; ctx.fillRect(x-20, y-24, 40, 6);
-    ctx.fillStyle = p.hp > 40 ? '#2ecc71' : '#e74c3c'; ctx.fillRect(x-20, y-24, 40*p.hp/100, 6);
+    ctx.fillText(skinById(p.skin).emoji + ' ' + p.name, x, y - 30);
+    ctx.fillStyle = '#000a'; ctx.fillRect(x-20, y-26, 40, 6);
+    ctx.fillStyle = p.hp > 40 ? '#2ecc71' : '#e74c3c'; ctx.fillRect(x-20, y-26, 40*p.hp/100, 6);
   }
   // joystick visual
   if (joy.active) {

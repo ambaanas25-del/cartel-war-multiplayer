@@ -42,3 +42,7 @@ Setelah deploy, URL publiknya langsung bisa dibuka siapa saja; client otomatis m
   Godot Android (itu langkah berikutnya: Godot WebSocketPeer ke server yang sama).
 - Belum ada akun/login, anti-cheat, atau simpan progres; server restart = room kosong lagi.
 - Maks. praktis puluhan pemain per room untuk prototype ini.
+
+## Skin karakter
+
+Sebelum main, pemain memilih 1 dari 8 skin: Adrian Jas Hitam, Don Rafael, El Toro, Viktor Black, Carlos Veyra, Don Santiago, Polisi San Valleria, dan Emas Mahkota. Pilihan tersimpan di browser, dikirim ke server saat join, divalidasi server (skin tidak valid menjadi Adrian), dan terlihat oleh pemain lain di arena, HUD, minimap, dan pengumuman masuk.
