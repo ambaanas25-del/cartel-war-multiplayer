@@ -42,12 +42,100 @@ const SKINS = {
   emas:     { label: 'Emas Mahkota', color: '#ffd700' },
 };
 
+// ---------- Konfigurasi update & maintenance (v1.5.9) ----------
+// Developer bisa mengubah ini TANPA upload ulang APK:
+//  1) Permanen: set env di Railway (LATEST_VERSION, LATEST_CODE, MIN_CODE,
+//     MAINTENANCE=1, UPDATE_MESSAGE, DOWNLOAD_URL, CHANGELOG, ADMIN_TOKEN)
+//     lalu restart/redeploy service.
+//  2) Langsung saat server jalan: POST /admin/config dengan header
+//     Authorization: Bearer <ADMIN_TOKEN> dan body JSON sebagian field.
+//     Perubahan runtime disimpan ke config.runtime.json (bertahan selama
+//     container hidup; di Railway filesystem ephemeral, jadi untuk permanen
+//     pakai env). Tanpa ADMIN_TOKEN, endpoint admin nonaktif (503).
+const CONFIG_FILE = path.join(__dirname, 'config.runtime.json');
+const appConfig = {
+  latest_version: process.env.LATEST_VERSION || '1.5.9',
+  latest_code: parseInt(process.env.LATEST_CODE) || 38,
+  min_code: parseInt(process.env.MIN_CODE) || 0,
+  maintenance: process.env.MAINTENANCE === '1' || process.env.MAINTENANCE === 'true',
+  message: process.env.UPDATE_MESSAGE || '',
+  maintenance_message: process.env.MAINTENANCE_MESSAGE || 'Server sedang maintenance untuk update. Coba lagi sebentar ya!',
+  download_url: process.env.DOWNLOAD_URL || 'https://ambaanas25-del.itch.io/cartel-war',
+  changelog: process.env.CHANGELOG || 'Sistem update otomatis + maintenance mode dari server.',
+  updated_at: null,
+};
+try {
+  const saved = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+  for (const k of Object.keys(appConfig)) if (k in saved) appConfig[k] = saved[k];
+} catch (_) {}
+function publicConfig() { return { ok: true, ...appConfig }; }
+function applyConfigPatch(patch) {
+  const errors = [];
+  const str = (k, max) => { if (k in patch) {
+    if (typeof patch[k] !== 'string' || patch[k].length > max) errors.push(k);
+    else appConfig[k] = patch[k]; } };
+  const int = (k) => { if (k in patch) {
+    const v = Number(patch[k]);
+    if (!Number.isInteger(v) || v < 0 || v > 100000) errors.push(k); else appConfig[k] = v; } };
+  str('latest_version', 32); str('message', 500); str('maintenance_message', 500); str('changelog', 1000);
+  int('latest_code'); int('min_code');
+  if ('maintenance' in patch) {
+    if (typeof patch.maintenance !== 'boolean') errors.push('maintenance');
+    else appConfig.maintenance = patch.maintenance;
+  }
+  if ('download_url' in patch) {
+    if (typeof patch.download_url !== 'string' || !/^https:\/\//.test(patch.download_url) || patch.download_url.length > 500) errors.push('download_url');
+    else appConfig.download_url = patch.download_url;
+  }
+  if (errors.length) return errors;
+  appConfig.updated_at = new Date().toISOString();
+  try { fs.writeFileSync(CONFIG_FILE, JSON.stringify(appConfig, null, 2)); } catch (_) {}
+  return null;
+}
+function adminAuthorized(req) {
+  const token = process.env.ADMIN_TOKEN || '';
+  if (!token) return false;
+  const given = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  const a = Buffer.from(given), b = Buffer.from(token);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+function broadcastAll(obj) { for (const room of rooms.values()) broadcast(room, obj); }
+
 // ---------- HTTP ----------
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
+  const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
   if (url.pathname === '/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ ok: true, rooms: [...rooms.entries()].map(([k,v]) => ({ room: k, players: v.players.size })) }));
+    return json(200, { ok: true, maintenance: appConfig.maintenance, latest_version: appConfig.latest_version,
+      latest_code: appConfig.latest_code, rooms: [...rooms.entries()].map(([k,v]) => ({ room: k, players: v.players.size })) });
+  }
+  // APK mengecek endpoint ini tiap dibuka: versi terbaru, versi minimum
+  // yang masih boleh main, status maintenance, pesan & link download.
+  if (['/api/config', '/config', '/version'].includes(url.pathname) && req.method === 'GET') {
+    return json(200, publicConfig());
+  }
+  if (url.pathname === '/admin/config') {
+    if (!process.env.ADMIN_TOKEN) return json(503, { ok: false, error: 'ADMIN_TOKEN belum diset di server' });
+    if (!adminAuthorized(req)) return json(401, { ok: false, error: 'token admin salah' });
+    if (req.method === 'GET') return json(200, publicConfig());
+    if (req.method !== 'POST') return json(405, { ok: false, error: 'method tidak didukung' });
+    let body = '';
+    req.on('data', d => { body += d; if (body.length > 8192) req.destroy(); });
+    req.on('end', () => {
+      let patch; try { patch = JSON.parse(body || '{}'); } catch (_) { return json(400, { ok: false, error: 'JSON tidak valid' }); }
+      const wasMaintenance = appConfig.maintenance;
+      const errors = applyConfigPatch(patch);
+      if (errors) return json(400, { ok: false, error: 'field tidak valid: ' + errors.join(', ') });
+      console.log('[admin] config diubah:', JSON.stringify(appConfig));
+      // Beri tahu semua pemain online; maintenance = putuskan koneksi mabar.
+      broadcastAll({ type: 'config', config: publicConfig() });
+      if (appConfig.maintenance && !wasMaintenance) {
+        broadcastAll({ type: 'maintenance', message: appConfig.maintenance_message });
+        setTimeout(() => { for (const room of rooms.values()) for (const p of [...room.players.values()]) p.ws.close(); }, 300);
+      }
+      return json(200, publicConfig());
+    });
+    return;
   }
   const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
   const fp = path.join(__dirname, 'public', path.basename(file));
@@ -124,6 +212,11 @@ function sanitize(s, max) { return String(s || '').replace(/[<>&"']/g, '').trim(
 server.on('upgrade', (req, socket) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname !== '/ws' || !req.headers['sec-websocket-key']) { socket.destroy(); return; }
+  if (appConfig.maintenance) {
+    const body = JSON.stringify({ ok: false, maintenance: true, message: appConfig.maintenance_message });
+    socket.write('HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: ' + Buffer.byteLength(body) + '\r\n\r\n' + body);
+    socket.destroy(); return;
+  }
   socket.write(
     'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
     'Sec-WebSocket-Accept: ' + acceptKey(req.headers['sec-websocket-key']) + '\r\n\r\n');
@@ -142,7 +235,7 @@ server.on('upgrade', (req, socket) => {
     input: { dx: 0, dy: 0, aim: 0, shoot: false }, lastShot: 0, ws,
   };
   room.players.set(player.id, player);
-  ws.send({ type: 'welcome', id: player.id, room: roomName, skin, role, roles: ROLES, emotes: EMOTES, world: WORLD, buildings: BUILDINGS });
+  ws.send({ type: 'welcome', id: player.id, room: roomName, skin, role, roles: ROLES, emotes: EMOTES, world: WORLD, buildings: BUILDINGS, config: publicConfig() });
   broadcast(room, { type: 'chat', system: true, text: `👑 ${name} (${SKINS[skin].label} • ${ROLES[role].label}) masuk ke room ${roomName}` });
   console.log(`[+] ${name} (#${player.id}) room=${roomName} total=${room.players.size}`);
 

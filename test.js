@@ -1,7 +1,7 @@
 // Test otomatis: 2 client WebSocket masuk room sama, gerak, chat, tembak.
 const { spawn } = require('child_process');
 const PORT = 18790;
-const srv = spawn('node', ['server.js'], { env: { ...process.env, PORT }, stdio: 'pipe' });
+const srv = spawn('node', ['server.js'], { env: { ...process.env, PORT, ADMIN_TOKEN: 'token-test-saja' }, stdio: 'pipe' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let failed = false;
 function check(name, cond) { console.log((cond ? 'PASS' : 'FAIL') + ' ' + name); if (!cond) failed = true; }
@@ -78,7 +78,29 @@ async function main() {
   c.ws.close(); await sleep(250);
   b.ws.close(); await sleep(250);
   check('A lihat B keluar (sisa 1)', a.states.at(-1)?.players.length === 1);
-  a.ws.close();
+  // --- Sistem update & maintenance (v1.5.9) ---
+  const cfg = await (await fetch(`http://localhost:${PORT}/api/config`)).json();
+  check('config versi tampil', cfg.ok && cfg.latest_version === '1.5.9' && cfg.latest_code === 38 && cfg.maintenance === false && cfg.download_url.startsWith('https://'));
+  check('welcome membawa config', a.msgs.some(m => m.type === 'welcome' && m.config && m.config.latest_code === 38));
+  const noAuth = await fetch(`http://localhost:${PORT}/admin/config`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({maintenance:true}) });
+  check('admin tanpa token ditolak 401', noAuth.status === 401);
+  const badUrl = await fetch(`http://localhost:${PORT}/admin/config`, { method: 'POST', headers: {'Content-Type':'application/json', Authorization:'Bearer token-test-saja'}, body: JSON.stringify({download_url:'javascript:alert(1)'}) });
+  check('admin download_url non-https ditolak 400', badUrl.status === 400);
+  const upd = await (await fetch(`http://localhost:${PORT}/admin/config`, { method: 'POST', headers: {'Content-Type':'application/json', Authorization:'Bearer token-test-saja'}, body: JSON.stringify({latest_version:'9.9.9', latest_code:999, min_code:999, message:'Update wajib!', changelog:'tes'}) })).json();
+  check('admin ubah versi berhasil', upd.latest_code === 999 && upd.min_code === 999);
+  await sleep(250);
+  check('pemain online dapat broadcast config', a.msgs.some(m => m.type === 'config' && m.config.latest_code === 999));
+  await fetch(`http://localhost:${PORT}/admin/config`, { method: 'POST', headers: {'Content-Type':'application/json', Authorization:'Bearer token-test-saja'}, body: JSON.stringify({maintenance:true, maintenance_message:'Maintenance tes'}) });
+  await sleep(600);
+  check('maintenance broadcast ke pemain', a.msgs.some(m => m.type === 'maintenance' && m.message === 'Maintenance tes'));
+  let wsRejected = false;
+  await new Promise(res => { const w = new WebSocket(`ws://localhost:${PORT}/ws?room=test-room&name=Telat`);
+    w.onopen = () => { w.close(); res(); }; w.onerror = () => { wsRejected = true; res(); }; setTimeout(res, 1500); });
+  check('koneksi WS baru ditolak saat maintenance', wsRejected);
+  // pulihkan config default agar file runtime tidak mengotori run berikutnya
+  await fetch(`http://localhost:${PORT}/admin/config`, { method: 'POST', headers: {'Content-Type':'application/json', Authorization:'Bearer token-test-saja'}, body: JSON.stringify({maintenance:false, latest_version:'1.5.9', latest_code:38, min_code:0, message:'', maintenance_message:'Server sedang maintenance untuk update. Coba lagi sebentar ya!', download_url:'https://ambaanas25-del.itch.io/cartel-war', changelog:'Sistem update otomatis + maintenance mode dari server.'}) });
+  const cfg2 = await (await fetch(`http://localhost:${PORT}/api/config`)).json();
+  check('config pulih default', cfg2.maintenance === false && cfg2.latest_code === 38 && cfg2.min_code === 0);
   srv.kill();
   console.log(failed ? 'HASIL: ADA YANG GAGAL' : 'HASIL: SEMUA PASS');
   process.exit(failed ? 1 : 0);
