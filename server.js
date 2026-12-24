@@ -55,14 +55,14 @@ const SKINS = {
 //     pakai env). Tanpa ADMIN_TOKEN, endpoint admin nonaktif (503).
 const CONFIG_FILE = path.join(__dirname, 'config.runtime.json');
 const appConfig = {
-  latest_version: process.env.LATEST_VERSION || '1.6.0',
-  latest_code: parseInt(process.env.LATEST_CODE) || 39,
+  latest_version: process.env.LATEST_VERSION || '1.6.2',
+  latest_code: parseInt(process.env.LATEST_CODE) || 41,
   min_code: parseInt(process.env.MIN_CODE) || 0,
   maintenance: process.env.MAINTENANCE === '1' || process.env.MAINTENANCE === 'true',
-  message: process.env.UPDATE_MESSAGE || '',
+  message: process.env.UPDATE_MESSAGE || 'Update v1.6.2 tersedia: perbaikan perang faksi.',
   maintenance_message: process.env.MAINTENANCE_MESSAGE || 'Server sedang maintenance untuk update. Coba lagi sebentar ya!',
-  download_url: process.env.DOWNLOAD_URL || 'https://ambaanas25-del.itch.io/cartel-war',
-  changelog: process.env.CHANGELOG || 'Login akun opsional via kode email; guest tetap bisa main. Profil, skin, dan role tersimpan.',
+  download_url: process.env.DOWNLOAD_URL || 'https://drive.google.com/file/d/1UucGZtMj_FXNk5WWRzNRrxrG9KDjsGQu/view',
+  changelog: process.env.CHANGELOG || 'Update v1.6.2: perbaikan perang faksi (fix faction war).',
   updated_at: null,
 };
 try {
