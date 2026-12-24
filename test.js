@@ -1,7 +1,7 @@
 // Test otomatis: 2 client WebSocket masuk room sama, gerak, chat, tembak.
 const { spawn } = require('child_process');
 const PORT = 18790;
-const srv = spawn('node', ['server.js'], { env: { ...process.env, PORT, ADMIN_TOKEN: 'token-test-saja' }, stdio: 'pipe' });
+const srv = spawn('node', ['server.js'], { env: { ...process.env, PORT, ADMIN_TOKEN: 'token-test-saja', AUTH_DEV_CODE: '1', ACCOUNTS_FILE: '/tmp/cartel-accounts-test.json' }, stdio: 'pipe' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let failed = false;
 function check(name, cond) { console.log((cond ? 'PASS' : 'FAIL') + ' ' + name); if (!cond) failed = true; }
@@ -80,8 +80,8 @@ async function main() {
   check('A lihat B keluar (sisa 1)', a.states.at(-1)?.players.length === 1);
   // --- Sistem update & maintenance (v1.5.9) ---
   const cfg = await (await fetch(`http://localhost:${PORT}/api/config`)).json();
-  check('config versi tampil', cfg.ok && cfg.latest_version === '1.5.9' && cfg.latest_code === 38 && cfg.maintenance === false && cfg.download_url.startsWith('https://'));
-  check('welcome membawa config', a.msgs.some(m => m.type === 'welcome' && m.config && m.config.latest_code === 38));
+  check('config versi tampil', cfg.ok && cfg.latest_version === '1.6.0' && cfg.latest_code === 39 && cfg.maintenance === false && cfg.download_url.startsWith('https://'));
+  check('welcome membawa config', a.msgs.some(m => m.type === 'welcome' && m.config && m.config.latest_code === 39));
   const noAuth = await fetch(`http://localhost:${PORT}/admin/config`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({maintenance:true}) });
   check('admin tanpa token ditolak 401', noAuth.status === 401);
   const badUrl = await fetch(`http://localhost:${PORT}/admin/config`, { method: 'POST', headers: {'Content-Type':'application/json', Authorization:'Bearer token-test-saja'}, body: JSON.stringify({download_url:'javascript:alert(1)'}) });
@@ -98,9 +98,30 @@ async function main() {
     w.onopen = () => { w.close(); res(); }; w.onerror = () => { wsRejected = true; res(); }; setTimeout(res, 1500); });
   check('koneksi WS baru ditolak saat maintenance', wsRejected);
   // pulihkan config default agar file runtime tidak mengotori run berikutnya
-  await fetch(`http://localhost:${PORT}/admin/config`, { method: 'POST', headers: {'Content-Type':'application/json', Authorization:'Bearer token-test-saja'}, body: JSON.stringify({maintenance:false, latest_version:'1.5.9', latest_code:38, min_code:0, message:'', maintenance_message:'Server sedang maintenance untuk update. Coba lagi sebentar ya!', download_url:'https://ambaanas25-del.itch.io/cartel-war', changelog:'Sistem update otomatis + maintenance mode dari server.'}) });
+  await fetch(`http://localhost:${PORT}/admin/config`, { method: 'POST', headers: {'Content-Type':'application/json', Authorization:'Bearer token-test-saja'}, body: JSON.stringify({maintenance:false, latest_version:'1.6.0', latest_code:39, min_code:0, message:'', maintenance_message:'Server sedang maintenance untuk update. Coba lagi sebentar ya!', download_url:'https://ambaanas25-del.itch.io/cartel-war', changelog:'Login akun opsional via kode email; guest tetap bisa main. Profil, skin, dan role tersimpan.'}) });
   const cfg2 = await (await fetch(`http://localhost:${PORT}/api/config`)).json();
-  check('config pulih default', cfg2.maintenance === false && cfg2.latest_code === 38 && cfg2.min_code === 0);
+  check('config pulih default', cfg2.maintenance === false && cfg2.latest_code === 39 && cfg2.min_code === 0);
+
+  // --- Akun opsional email OTP + profil + guest ---
+  const reqCode = await (await fetch(`http://localhost:${PORT}/auth/request-code`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'Tester@Example.com'})})).json();
+  check('kode email diminta (dev)', reqCode.ok && /^\d{6}$/.test(reqCode.dev_code||''));
+  const badVerify = await fetch(`http://localhost:${PORT}/auth/verify`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'tester@example.com',code:'000000'})});
+  check('kode salah ditolak', badVerify.status===401);
+  const verified = await (await fetch(`http://localhost:${PORT}/auth/verify`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'tester@example.com',code:reqCode.dev_code})})).json();
+  check('login kode benar dapat token+profil', verified.ok && !!verified.token && verified.profile.email==='tester@example.com');
+  const authH={Authorization:'Bearer '+verified.token,'Content-Type':'application/json'};
+  const prof = await (await fetch(`http://localhost:${PORT}/auth/profile`, {method:'PUT',headers:authH,body:JSON.stringify({name:'ArdianRP',skin:'emas',role:'kartel'})})).json();
+  check('profil nama/skin/role tersimpan', prof.ok && prof.profile.name==='ArdianRP' && prof.profile.skin==='emas' && prof.profile.role==='kartel');
+  const me = await (await fetch(`http://localhost:${PORT}/auth/me`, {headers:authH})).json();
+  check('sesi /auth/me valid', me.ok && me.profile.name==='ArdianRP');
+  const d = await new Promise((res,rej)=>{ const ws=new WebSocket(`ws://localhost:${PORT}/ws?room=test-room&name=GuestName&token=${verified.token}`);
+    const c={ws,msgs:[],states:[]}; ws.onmessage=e=>{const m=JSON.parse(e.data);c.msgs.push(m);if(m.type==='state')c.states.push(m);}; ws.onopen=()=>res(c); ws.onerror=rej; });
+  await sleep(300);
+  check('WS akun memakai profil tersimpan', d.states.at(-1)?.players.some(p=>p.name==='ArdianRP'&&p.skin==='emas'&&p.role==='kartel'));
+  check('guest tetap bisa main', a.states.at(-1)?.players.some(p=>p.name==='Ardian'));
+  await fetch(`http://localhost:${PORT}/auth/logout`, {method:'POST',headers:authH});
+  const meAfter = await fetch(`http://localhost:${PORT}/auth/me`, {headers:authH});
+  check('logout mencabut sesi', meAfter.status===401);
   srv.kill();
   console.log(failed ? 'HASIL: ADA YANG GAGAL' : 'HASIL: SEMUA PASS');
   process.exit(failed ? 1 : 0);

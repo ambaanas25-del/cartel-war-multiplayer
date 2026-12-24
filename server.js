@@ -6,6 +6,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const https = require('https');
 
 const PORT = process.env.PORT || 8790;
 const WORLD = { w: 1600, h: 1000 };
@@ -54,14 +55,14 @@ const SKINS = {
 //     pakai env). Tanpa ADMIN_TOKEN, endpoint admin nonaktif (503).
 const CONFIG_FILE = path.join(__dirname, 'config.runtime.json');
 const appConfig = {
-  latest_version: process.env.LATEST_VERSION || '1.5.9',
-  latest_code: parseInt(process.env.LATEST_CODE) || 38,
+  latest_version: process.env.LATEST_VERSION || '1.6.0',
+  latest_code: parseInt(process.env.LATEST_CODE) || 39,
   min_code: parseInt(process.env.MIN_CODE) || 0,
   maintenance: process.env.MAINTENANCE === '1' || process.env.MAINTENANCE === 'true',
   message: process.env.UPDATE_MESSAGE || '',
   maintenance_message: process.env.MAINTENANCE_MESSAGE || 'Server sedang maintenance untuk update. Coba lagi sebentar ya!',
   download_url: process.env.DOWNLOAD_URL || 'https://ambaanas25-del.itch.io/cartel-war',
-  changelog: process.env.CHANGELOG || 'Sistem update otomatis + maintenance mode dari server.',
+  changelog: process.env.CHANGELOG || 'Login akun opsional via kode email; guest tetap bisa main. Profil, skin, dan role tersimpan.',
   updated_at: null,
 };
 try {
@@ -101,10 +102,112 @@ function adminAuthorized(req) {
 }
 function broadcastAll(obj) { for (const room of rooms.values()) broadcast(room, obj); }
 
+
+// ---------- Akun opsional: kode email + profil (v1.6.0) ----------
+// Guest tetap bisa main tanpa akun. Email hanya untuk kode login; tidak ada
+// password. Kode & token sesi disimpan sebagai hash. Kirim email via Resend
+// bila RESEND_API_KEY + EMAIL_FROM diset. AUTH_DEV_CODE=1 HANYA untuk test
+// lokal: kode dikembalikan di respons (jangan aktifkan di production).
+const ACCOUNTS_FILE = process.env.ACCOUNTS_FILE || path.join(__dirname, 'accounts.runtime.json');
+let accounts = {};
+try { accounts = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8')) || {}; } catch (_) {}
+function saveAccounts() { try { fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify(accounts)); } catch (_) {} }
+const sha = v => crypto.createHash('sha256').update(String(v)).digest('hex');
+const normEmail = v => String(v || '').trim().toLowerCase().slice(0, 120);
+const validEmail = v => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
+function publicProfile(a) { return { email: a.email, name: a.name, skin: a.skin, role: a.role, created_at: a.created_at, updated_at: a.updated_at }; }
+function sendCodeEmail(email, code) {
+  return new Promise((resolve) => {
+    if (process.env.AUTH_DEV_CODE === '1') return resolve(true);
+    const key = process.env.RESEND_API_KEY || '', from = process.env.EMAIL_FROM || '';
+    if (!key || !from) return resolve(false);
+    const body = JSON.stringify({ from, to: [email], subject: 'Kode login CARTEL WAR: ' + code,
+      text: 'Kode verifikasi login CARTEL WAR kamu: ' + code + '\nKode berlaku 10 menit. Abaikan email ini bila kamu tidak meminta login.' });
+    const r = https.request({ hostname: 'api.resend.com', path: '/emails', method: 'POST',
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } },
+      resp => { resp.resume(); resp.on('end', () => resolve(resp.statusCode >= 200 && resp.statusCode < 300)); });
+    r.on('error', () => resolve(false)); r.end(body);
+  });
+}
+function readJson(req, cb) {
+  let body = ''; req.on('data', d => { body += d; if (body.length > 8192) req.destroy(); });
+  req.on('end', () => { try { cb(JSON.parse(body || '{}')); } catch (_) { cb(null); } });
+}
+function sessionAccount(reqOrToken) {
+  const token = typeof reqOrToken === 'string' ? reqOrToken :
+    String(reqOrToken.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  if (!token) return null;
+  const h = sha(token);
+  for (const a of Object.values(accounts)) {
+    a.sessions = (a.sessions || []).filter(x => x.exp > Date.now());
+    if (a.sessions.some(x => x.hash === h)) return a;
+  }
+  return null;
+}
+async function handleAuth(req, res, url, json) {
+  if (url.pathname === '/auth/request-code' && req.method === 'POST') return readJson(req, async b => {
+    if (!b) return json(400, { ok:false, error:'JSON tidak valid' });
+    const email = normEmail(b.email);
+    if (!validEmail(email)) return json(400, { ok:false, error:'Format email tidak valid' });
+    let a = accounts[email];
+    if (!a) { a = accounts[email] = { email, name:'Pemain', skin:'adrian', role:'warga',
+      created_at:new Date().toISOString(), updated_at:new Date().toISOString(), sessions:[] }; }
+    if (a.code_sent_at && Date.now() - a.code_sent_at < 30000)
+      return json(429, { ok:false, error:'Tunggu 30 detik sebelum meminta kode lagi' });
+    const code = String(crypto.randomInt(100000, 1000000));
+    a.code_hash = sha(email + ':' + code); a.code_exp = Date.now() + 10*60*1000;
+    a.code_attempts = 0; a.code_sent_at = Date.now(); saveAccounts();
+    if (!await sendCodeEmail(email, code)) {
+      a.code_hash = null; saveAccounts();
+      return json(503, { ok:false, error:'Pengiriman email belum dikonfigurasi di server. Kamu tetap bisa main sebagai guest.' });
+    }
+    const out = { ok:true, message:'Kode verifikasi dikirim ke email kamu. Berlaku 10 menit.' };
+    if (process.env.AUTH_DEV_CODE === '1') out.dev_code = code;
+    return json(200, out);
+  });
+  if (url.pathname === '/auth/verify' && req.method === 'POST') return readJson(req, b => {
+    if (!b) return json(400, { ok:false, error:'JSON tidak valid' });
+    const email = normEmail(b.email), code = String(b.code || '').trim();
+    const a = accounts[email];
+    if (!a || !a.code_hash || a.code_exp < Date.now()) return json(400, { ok:false, error:'Kode kedaluwarsa. Minta kode baru.' });
+    if ((a.code_attempts || 0) >= 5) return json(429, { ok:false, error:'Terlalu banyak percobaan. Minta kode baru.' });
+    a.code_attempts = (a.code_attempts || 0) + 1;
+    if (sha(email + ':' + code) !== a.code_hash) { saveAccounts(); return json(401, { ok:false, error:'Kode salah' }); }
+    a.code_hash = null; a.code_attempts = 0;
+    const token = crypto.randomBytes(32).toString('hex');
+    a.sessions = (a.sessions || []).filter(x => x.exp > Date.now());
+    a.sessions.push({ hash: sha(token), exp: Date.now() + 30*24*3600*1000 });
+    a.updated_at = new Date().toISOString(); saveAccounts();
+    return json(200, { ok:true, token, profile: publicProfile(a) });
+  });
+  if (url.pathname === '/auth/me' && req.method === 'GET') {
+    const a = sessionAccount(req);
+    return a ? json(200, { ok:true, profile: publicProfile(a) }) : json(401, { ok:false, error:'Sesi tidak valid' });
+  }
+  if (url.pathname === '/auth/profile' && req.method === 'PUT') return readJson(req, b => {
+    const a = sessionAccount(req);
+    if (!a) return json(401, { ok:false, error:'Sesi tidak valid' });
+    if (!b) return json(400, { ok:false, error:'JSON tidak valid' });
+    if ('name' in b) a.name = sanitize(b.name, 16) || a.name;
+    if ('skin' in b && Object.prototype.hasOwnProperty.call(SKINS, b.skin)) a.skin = b.skin;
+    if ('role' in b && Object.prototype.hasOwnProperty.call(ROLES, b.role)) a.role = b.role;
+    a.updated_at = new Date().toISOString(); saveAccounts();
+    return json(200, { ok:true, profile: publicProfile(a) });
+  });
+  if (url.pathname === '/auth/logout' && req.method === 'POST') {
+    const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const a = sessionAccount(token);
+    if (a) { a.sessions = a.sessions.filter(x => x.hash !== sha(token)); saveAccounts(); }
+    return json(200, { ok:true });
+  }
+  return json(404, { ok:false, error:'Endpoint auth tidak ditemukan' });
+}
+
 // ---------- HTTP ----------
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+  if (url.pathname.startsWith('/auth/')) return handleAuth(req, res, url, json);
   if (url.pathname === '/health') {
     return json(200, { ok: true, maintenance: appConfig.maintenance, latest_version: appConfig.latest_version,
       latest_code: appConfig.latest_code, rooms: [...rooms.entries()].map(([k,v]) => ({ room: k, players: v.players.size })) });
@@ -227,17 +330,21 @@ server.on('upgrade', (req, socket) => {
   const skin = Object.prototype.hasOwnProperty.call(SKINS, skinParam) ? skinParam : 'adrian';
   const roleParam = sanitize(url.searchParams.get('role') || 'warga', 16).toLowerCase();
   const role = Object.prototype.hasOwnProperty.call(ROLES, roleParam) ? roleParam : 'warga';
+  const account = sessionAccount(sanitize(url.searchParams.get('token') || '', 128));
+  const finalName = account ? account.name : name;
+  const finalSkin = account ? account.skin : skin;
+  const finalRole = account ? account.role : role;
   const room = getRoom(roomName);
   const [sx, sy] = spawnPoint();
   const player = {
-    id: nextId++, name, x: sx, y: sy, angle: 0, hp: 100, score: 0,
-    skin, color: SKINS[skin].color, pos3: null, role, hp3: 100, emote: null, emoteUntil: 0, lastHit: 0,
+    id: nextId++, name: finalName, x: sx, y: sy, angle: 0, hp: 100, score: 0,
+    skin: finalSkin, color: SKINS[finalSkin].color, pos3: null, role: finalRole, account: !!account, hp3: 100, emote: null, emoteUntil: 0, lastHit: 0,
     input: { dx: 0, dy: 0, aim: 0, shoot: false }, lastShot: 0, ws,
   };
   room.players.set(player.id, player);
-  ws.send({ type: 'welcome', id: player.id, room: roomName, skin, role, roles: ROLES, emotes: EMOTES, world: WORLD, buildings: BUILDINGS, config: publicConfig() });
-  broadcast(room, { type: 'chat', system: true, text: `👑 ${name} (${SKINS[skin].label} • ${ROLES[role].label}) masuk ke room ${roomName}` });
-  console.log(`[+] ${name} (#${player.id}) room=${roomName} total=${room.players.size}`);
+  ws.send({ type: 'welcome', id: player.id, room: roomName, skin: finalSkin, role: finalRole, account: !!account, profile: account ? publicProfile(account) : null, roles: ROLES, emotes: EMOTES, world: WORLD, buildings: BUILDINGS, config: publicConfig() });
+  broadcast(room, { type: 'chat', system: true, text: `👑 ${finalName} (${SKINS[finalSkin].label} • ${ROLES[finalRole].label}) masuk ke room ${roomName}` });
+  console.log(`[+] ${finalName} (#${player.id}) room=${roomName} total=${room.players.size}`);
 
   ws.onmessage = (raw) => {
     let m; try { m = JSON.parse(raw); } catch (_) { return; }
@@ -287,7 +394,13 @@ server.on('upgrade', (req, socket) => {
       const r = sanitize(m.role, 16).toLowerCase();
       if (!Object.prototype.hasOwnProperty.call(ROLES, r)) return;
       player.role = r;
+      if (account) { account.role = r; account.updated_at = new Date().toISOString(); saveAccounts(); }
       broadcast(room, { type:'chat', system:true, text:`🎭 ${player.name} sekarang berperan sebagai ${ROLES[r].label}` });
+    } else if (m.type === 'skin') {
+      const sk = sanitize(m.skin, 16).toLowerCase();
+      if (!Object.prototype.hasOwnProperty.call(SKINS, sk)) return;
+      player.skin = sk; player.color = SKINS[sk].color;
+      if (account) { account.skin = sk; account.updated_at = new Date().toISOString(); saveAccounts(); }
     } else if (m.type === 'shot') {
       const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,+v||0));
       const msg={type:'shot',fromId:player.id,from:player.name,weapon:Math.max(0,Math.min(4,parseInt(m.weapon)||0)),
@@ -321,8 +434,8 @@ server.on('upgrade', (req, socket) => {
   };
   ws.onclose = () => {
     room.players.delete(player.id);
-    broadcast(room, { type: 'chat', system: true, text: `${name} keluar` });
-    console.log(`[-] ${name} room=${roomName} total=${room.players.size}`);
+    broadcast(room, { type: 'chat', system: true, text: `${finalName} keluar` });
+    console.log(`[-] ${finalName} room=${roomName} total=${room.players.size}`);
     if (room.players.size === 0) rooms.delete(roomName);
   };
 });
