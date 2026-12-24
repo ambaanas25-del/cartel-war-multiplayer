@@ -18,5 +18,9 @@
   "jam_paksa": -1,
   "wanted_paksa": -1,
   "polisi_aktif": true,
-  "refresh_detik": 60
+  "refresh_detik": 60,
+  "event_name": "Event Akhir Tahun",
+  "announcement": "Event akhir tahun sudah mulai! XP x2, uang x1.5, diskon toko 25%!",
+  "drop_rate": 1.0,
+  "spawn_rate": 1.0
 }
