@@ -47,6 +47,10 @@ const SKINS = {
 // Developer bisa mengubah ini TANPA upload ulang APK:
 //  1) Permanen: set env di Railway (LATEST_VERSION, LATEST_CODE, MIN_CODE,
 //     MAINTENANCE=1, UPDATE_MESSAGE, DOWNLOAD_URL, CHANGELOG, ADMIN_TOKEN)
+//     Variabel dev v1.7.3: EVENT_NAME, XP_MULTIPLIER (0.5-5),
+//     DROP_RATE (0-5), SPAWN_RATE (0.25-3), ANNOUNCEMENT.
+//     MAINTENANCE menerima 1/true/yes/on. Semua tampil di GET /api/config
+//     dan diterapkan APK v1.7.3+ (XP/drop/spawn/banner/pengumuman).
 //     lalu restart/redeploy service.
 //  2) Langsung saat server jalan: POST /admin/config dengan header
 //     Authorization: Bearer <ADMIN_TOKEN> dan body JSON sebagian field.
@@ -54,11 +58,18 @@ const SKINS = {
 //     container hidup; di Railway filesystem ephemeral, jadi untuk permanen
 //     pakai env). Tanpa ADMIN_TOKEN, endpoint admin nonaktif (503).
 const CONFIG_FILE = path.join(__dirname, 'config.runtime.json');
+const envBool = v => ['1','true','yes','on'].includes(String(v || '').trim().toLowerCase());
+const envFloat = (v, def, lo, hi) => { const n = parseFloat(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : def; };
 const appConfig = {
   latest_version: process.env.LATEST_VERSION || '1.7.1',
   latest_code: parseInt(process.env.LATEST_CODE) || 50,
   min_code: parseInt(process.env.MIN_CODE) || 0,
-  maintenance: process.env.MAINTENANCE === '1' || process.env.MAINTENANCE === 'true',
+  maintenance: envBool(process.env.MAINTENANCE),
+  event_name: String(process.env.EVENT_NAME || '').slice(0, 60),
+  xp_multiplier: envFloat(process.env.XP_MULTIPLIER, 1, 0.5, 5),
+  drop_rate: envFloat(process.env.DROP_RATE, 1, 0, 5),
+  spawn_rate: envFloat(process.env.SPAWN_RATE, 1, 0.25, 3),
+  announcement: String(process.env.ANNOUNCEMENT || '').slice(0, 500),
   message: process.env.UPDATE_MESSAGE || 'v1.7.1 Panel Dev Live + Ban Cheater',
   maintenance_message: process.env.MAINTENANCE_MESSAGE || 'Server sedang maintenance untuk update. Coba lagi sebentar ya!',
   download_url: process.env.DOWNLOAD_URL || 'https://drive.google.com/file/d/1UucGZtMj_FXNk5WWRzNRrxrG9KDjsGQu/view',
@@ -69,6 +80,13 @@ try {
   const saved = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
   for (const k of Object.keys(appConfig)) if (k in saved) appConfig[k] = saved[k];
 } catch (_) {}
+// Normalisasi nilai dari config.runtime.json lama/asing.
+appConfig.event_name = String(appConfig.event_name || '').slice(0, 60);
+appConfig.announcement = String(appConfig.announcement || '').slice(0, 500);
+appConfig.xp_multiplier = envFloat(appConfig.xp_multiplier, 1, 0.5, 5);
+appConfig.drop_rate = envFloat(appConfig.drop_rate, 1, 0, 5);
+appConfig.spawn_rate = envFloat(appConfig.spawn_rate, 1, 0.25, 3);
+appConfig.maintenance = appConfig.maintenance === true;
 function publicConfig() { return { ok: true, ...appConfig }; }
 function applyConfigPatch(patch) {
   const errors = [];
@@ -79,6 +97,11 @@ function applyConfigPatch(patch) {
     const v = Number(patch[k]);
     if (!Number.isInteger(v) || v < 0 || v > 100000) errors.push(k); else appConfig[k] = v; } };
   str('latest_version', 32); str('message', 500); str('maintenance_message', 500); str('changelog', 1000);
+  str('event_name', 60); str('announcement', 500);
+  const flt = (k, lo, hi) => { if (k in patch) {
+    const v = Number(patch[k]);
+    if (!Number.isFinite(v) || v < lo || v > hi) errors.push(k); else appConfig[k] = v; } };
+  flt('xp_multiplier', 0.5, 5); flt('drop_rate', 0, 5); flt('spawn_rate', 0.25, 3);
   int('latest_code'); int('min_code');
   if ('maintenance' in patch) {
     if (typeof patch.maintenance !== 'boolean') errors.push('maintenance');
@@ -287,7 +310,9 @@ const server = http.createServer((req, res) => {
   const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders }); res.end(JSON.stringify(obj)); };
   if (url.pathname.startsWith('/auth/')) return handleAuth(req, res, url, json);
   if (url.pathname === '/health') {
-    return json(200, { ok: true, maintenance: appConfig.maintenance, latest_version: appConfig.latest_version,
+    return json(200, { ok: true, maintenance: appConfig.maintenance, event_name: appConfig.event_name,
+      xp_multiplier: appConfig.xp_multiplier, drop_rate: appConfig.drop_rate, spawn_rate: appConfig.spawn_rate,
+      announcement: appConfig.announcement, latest_version: appConfig.latest_version,
       latest_code: appConfig.latest_code, rooms: [...rooms.entries()].map(([k,v]) => ({ room: k, players: v.players.size })) });
   }
   // APK mengecek endpoint ini tiap dibuka: versi terbaru, versi minimum
