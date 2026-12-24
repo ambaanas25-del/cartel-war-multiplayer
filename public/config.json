@@ -1,6 +1,22 @@
 {
-  "pengumuman": "Event akhir tahun sudah mulai!",
+  "pengumuman": "Event akhir tahun sudah mulai! XP x2, uang x1.5, diskon toko 25%!",
+  "judul_event": "Event Akhir Tahun",
+  "banner_teks": "🎉 Event Akhir Tahun",
   "event_id": "akhir-tahun-2026",
   "event_aktif": true,
-  "hadiah_uang": 2500
+  "pesan_ulang_detik": 0,
+  "hadiah_uang": 2500,
+  "hadiah_xp": 200,
+  "hadiah_armor_penuh": true,
+  "hadiah_granat": 2,
+  "xp_multiplier": 2.0,
+  "uang_multiplier": 1.5,
+  "harga_multiplier": 0.75,
+  "musuh_hp_multiplier": 1.0,
+  "musuh_damage_multiplier": 1.0,
+  "cuaca": "",
+  "jam_paksa": -1,
+  "wanted_paksa": -1,
+  "polisi_aktif": true,
+  "refresh_detik": 60
 }

@@ -1,0 +1,40 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CARTEL WAR — Panel Kontrol Dev</title>
+<style>body{font-family:system-ui;background:#12060a;color:#f5e6c8;margin:0;padding:16px}h1{color:#ffd24d;font-size:22px}label{display:block;margin:10px 0 4px;font-size:14px}input,select{width:100%;padding:9px;border-radius:8px;border:1px solid #6b4a1f;background:#22101a;color:#fff;box-sizing:border-box}.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}button{background:#ffd24d;color:#22101a;border:0;padding:12px 18px;border-radius:10px;font-weight:700;margin:14px 8px 0 0}pre{background:#000;padding:14px;border-radius:10px;overflow:auto;white-space:pre-wrap}small{color:#c9a86a}</style></head>
+<body><h1>👑 CARTEL WAR — Panel Kontrol Dev Jarak Jauh</h1>
+<p><small>Isi form → salin JSON → tempel ke <b>public/config.json</b> di repo GitHub
+ambaanas25-del/cartel-war-multiplayer → Commit. Pemain menerima perubahan
+otomatis (polling), tanpa APK baru. Event baru wajib <b>event_id</b> baru.</small></p>
+<div class="row"><div><label>Judul event</label><input id="judul_event" value="Event Akhir Tahun"></div>
+<div><label>Event ID (unik, huruf kecil)</label><input id="event_id" value="akhir-tahun-2026"></div></div>
+<label>Pengumuman</label><input id="pengumuman" value="Event akhir tahun sudah mulai! XP x2 + diskon toko 25%!">
+<label>Banner HUD</label><input id="banner_teks" value="🎉 Event Akhir Tahun">
+<div class="row"><div><label>Event aktif</label><select id="event_aktif"><option value="true">YA</option><option value="false">MATI</option></select></div>
+<div><label>Ulangi pengumuman tiap (detik, 0=sekali)</label><input id="pesan_ulang_detik" type="number" value="0"></div></div>
+<div class="row"><div><label>Hadiah uang (maks 10000)</label><input id="hadiah_uang" type="number" value="2500"></div>
+<div><label>Hadiah XP (maks 1000)</label><input id="hadiah_xp" type="number" value="200"></div></div>
+<div class="row"><div><label>Hadiah granat (maks 5)</label><input id="hadiah_granat" type="number" value="2"></div>
+<div><label>Armor penuh</label><select id="hadiah_armor_penuh"><option value="true">YA</option><option value="false">Tidak</option></select></div></div>
+<div class="row"><div><label>XP multiplier (0.5–5)</label><input id="xp_multiplier" type="number" step="0.5" value="2"></div>
+<div><label>Uang multiplier (0.5–5)</label><input id="uang_multiplier" type="number" step="0.5" value="1.5"></div></div>
+<div class="row"><div><label>Harga toko x (0.5=diskon 50%)</label><input id="harga_multiplier" type="number" step="0.25" value="0.75"></div>
+<div><label>Refresh polling detik (30–3600)</label><input id="refresh_detik" type="number" value="60"></div></div>
+<div class="row"><div><label>HP musuh x (0.5–3)</label><input id="musuh_hp_multiplier" type="number" step="0.5" value="1"></div>
+<div><label>Damage musuh x (0–3)</label><input id="musuh_damage_multiplier" type="number" step="0.5" value="1"></div></div>
+<div class="row"><div><label>Cuaca paksa</label><select id="cuaca"><option value="">Bebas</option><option>cerah</option><option>hujan</option><option>badai</option></select></div>
+<div><label>Jam paksa (-1 bebas, 0–23)</label><input id="jam_paksa" type="number" value="-1"></div></div>
+<div class="row"><div><label>Wanted paksa (-1 bebas, 0–5)</label><input id="wanted_paksa" type="number" value="-1"></div>
+<div><label>Polisi</label><select id="polisi_aktif"><option value="true">Aktif</option><option value="false">DIMATIKAN</option></select></div></div>
+<button onclick="buat()">Buat JSON</button><button onclick="salin()">📋 Salin JSON</button>
+<pre id="out"></pre>
+<script>
+const num=id=>parseFloat(document.getElementById(id).value)||0;
+const int=id=>Math.round(num(id));
+const str=id=>document.getElementById(id).value.trim();
+const bool=id=>document.getElementById(id).value==="true";
+function buat(){const c={pengumuman:str("pengumuman"),judul_event:str("judul_event"),banner_teks:str("banner_teks"),event_id:str("event_id"),event_aktif:bool("event_aktif"),pesan_ulang_detik:int("pesan_ulang_detik"),hadiah_uang:int("hadiah_uang"),hadiah_xp:int("hadiah_xp"),hadiah_armor_penuh:bool("hadiah_armor_penuh"),hadiah_granat:int("hadiah_granat"),xp_multiplier:num("xp_multiplier"),uang_multiplier:num("uang_multiplier"),harga_multiplier:num("harga_multiplier"),musuh_hp_multiplier:num("musuh_hp_multiplier"),musuh_damage_multiplier:num("musuh_damage_multiplier"),cuaca:str("cuaca"),jam_paksa:int("jam_paksa"),wanted_paksa:int("wanted_paksa"),polisi_aktif:bool("polisi_aktif"),refresh_detik:int("refresh_detik")};
+document.getElementById("out").textContent=JSON.stringify(c,null,2);return c}
+function salin(){buat();navigator.clipboard.writeText(document.getElementById("out").textContent);alert("JSON tersalin! Tempel ke public/config.json di GitHub lalu Commit.")}
+buat();
+</script></body></html>
