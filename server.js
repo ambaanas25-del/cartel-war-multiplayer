@@ -55,14 +55,14 @@ const SKINS = {
 //     pakai env). Tanpa ADMIN_TOKEN, endpoint admin nonaktif (503).
 const CONFIG_FILE = path.join(__dirname, 'config.runtime.json');
 const appConfig = {
-  latest_version: process.env.LATEST_VERSION || '1.6.2',
-  latest_code: parseInt(process.env.LATEST_CODE) || 41,
+  latest_version: process.env.LATEST_VERSION || '1.7.1',
+  latest_code: parseInt(process.env.LATEST_CODE) || 50,
   min_code: parseInt(process.env.MIN_CODE) || 0,
   maintenance: process.env.MAINTENANCE === '1' || process.env.MAINTENANCE === 'true',
-  message: process.env.UPDATE_MESSAGE || 'Update v1.6.2 tersedia: perbaikan perang faksi.',
+  message: process.env.UPDATE_MESSAGE || 'v1.7.1 Panel Dev Live + Ban Cheater',
   maintenance_message: process.env.MAINTENANCE_MESSAGE || 'Server sedang maintenance untuk update. Coba lagi sebentar ya!',
   download_url: process.env.DOWNLOAD_URL || 'https://drive.google.com/file/d/1UucGZtMj_FXNk5WWRzNRrxrG9KDjsGQu/view',
-  changelog: process.env.CHANGELOG || 'Update v1.6.2: perbaikan perang faksi (fix faction war).',
+  changelog: process.env.CHANGELOG || 'Panel dev live: lihat pemain aktif real-time, kick & ban cheater (akun + device), daftar ban + unban, flag perilaku curiga.',
   updated_at: null,
 };
 try {
@@ -107,7 +107,8 @@ function broadcastAll(obj) { for (const room of rooms.values()) broadcast(room, 
 // Guest tetap bisa main tanpa akun. Email hanya untuk kode login; tidak ada
 // password. Kode & token sesi disimpan sebagai hash. Kirim email via Resend
 // bila RESEND_API_KEY + EMAIL_FROM diset. AUTH_DEV_CODE=1 HANYA untuk test
-// lokal: kode dikembalikan di respons (jangan aktifkan di production).
+// lokal: kode dikembalikan di respons. Jalur dev wajib dari loopback,
+// jadi env yang tidak sengaja ter-set di production tidak membocorkan kode.
 const ACCOUNTS_FILE = process.env.ACCOUNTS_FILE || path.join(__dirname, 'accounts.runtime.json');
 let accounts = {};
 try { accounts = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8')) || {}; } catch (_) {}
@@ -116,7 +117,8 @@ const sha = v => crypto.createHash('sha256').update(String(v)).digest('hex');
 const normEmail = v => String(v || '').trim().toLowerCase().slice(0, 120);
 const validEmail = v => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
 function publicProfile(a) { return { email: a.email, name: a.name, skin: a.skin, role: a.role, created_at: a.created_at, updated_at: a.updated_at }; }
-function sendCodeEmail(email,code){return process.env.BREVO_API_KEY?sendBrevoEmail(email,code):sendResendEmail(email,code);} function sendBrevoEmail(email,code){return new Promise((resolve)=>{const from=process.env.EMAIL_FROM||'CARTEL WAR <ambaanas25@gmail.com>';const m=from.match(/^(.*?)<([^>]+)>$/);const payload=JSON.stringify({sender:{name:m?m[1].trim():'CARTEL WAR',email:m?m[2].trim():from},to:[{email}],subject:'Kode masuk CARTEL WAR: '+code,textContent:'Kode masuk CARTEL WAR kamu: '+code+' Berlaku 10 menit. Jangan bagikan kode ini ke siapa pun.',htmlContent:'<div style="font-family:sans-serif"><h2>CARTEL WAR</h2><p>Kode masuk kamu:</p><p style="font-size:32px;font-weight:bold;letter-spacing:6px">'+code+'</p><p>Berlaku 10 menit. Jangan bagikan kode ini ke siapa pun.</p></div>'});const req=https.request({hostname:'api.brevo.com',path:'/v3/smtp/email',method:'POST',headers:{'api-key':process.env.BREVO_API_KEY,'Content-Type':'application/json','Accept':'application/json','Content-Length':Buffer.byteLength(payload)}},(res)=>{let d='';res.on('data',(c)=>d+=c);res.on('end',()=>{const ok=res.statusCode>=200&&res.statusCode<300;if(!ok)console.error('[OTP] Brevo gagal',res.statusCode,d);resolve(ok);});});req.on('error',(e)=>{console.error('[OTP] Brevo error',e.message);resolve(false);});req.end(payload);});} function sendResendEmail(email, code) {
+function devCodeAllowed(req){if(process.env.AUTH_DEV_CODE!=='1')return false;const ip=String((req&&req.socket&&req.socket.remoteAddress)||'');return ip==='127.0.0.1'||ip==='::1'||ip==='::ffff:127.0.0.1';}
+function sendCodeEmail(email,code,allowDev){if(allowDev)return Promise.resolve(true);return process.env.BREVO_API_KEY?sendBrevoEmail(email,code):sendResendEmail(email,code);} function sendBrevoEmail(email,code){return new Promise((resolve)=>{const from=process.env.EMAIL_FROM||'CARTEL WAR <ambaanas25@gmail.com>';const m=from.match(/^(.*?)<([^>]+)>$/);const payload=JSON.stringify({sender:{name:m?m[1].trim():'CARTEL WAR',email:m?m[2].trim():from},to:[{email}],subject:'Kode masuk CARTEL WAR: '+code,textContent:'Kode masuk CARTEL WAR kamu: '+code+' Berlaku 10 menit. Jangan bagikan kode ini ke siapa pun.',htmlContent:'<div style="font-family:sans-serif"><h2>CARTEL WAR</h2><p>Kode masuk kamu:</p><p style="font-size:32px;font-weight:bold;letter-spacing:6px">'+code+'</p><p>Berlaku 10 menit. Jangan bagikan kode ini ke siapa pun.</p></div>'});const req=https.request({hostname:'api.brevo.com',path:'/v3/smtp/email',method:'POST',headers:{'api-key':process.env.BREVO_API_KEY,'Content-Type':'application/json','Accept':'application/json','Content-Length':Buffer.byteLength(payload)}},(res)=>{let d='';res.on('data',(c)=>d+=c);res.on('end',()=>{const ok=res.statusCode>=200&&res.statusCode<300;if(!ok)console.error('[OTP] Brevo gagal',res.statusCode,d);resolve(ok);});});req.on('error',(e)=>{console.error('[OTP] Brevo error',e.message);resolve(false);});req.end(payload);});} function sendResendEmail(email, code) {
   return new Promise((resolve) => {
     if (process.env.AUTH_DEV_CODE === '1') return resolve(true);
     const key = process.env.RESEND_API_KEY || '', from = process.env.EMAIL_FROM || '';
@@ -149,6 +151,8 @@ async function handleAuth(req, res, url, json) {
     if (!b) return json(400, { ok:false, error:'JSON tidak valid' });
     const email = normEmail(b.email);
     if (!validEmail(email)) return json(400, { ok:false, error:'Format email tidak valid' });
+    const banReq = findBan(email, '');
+    if (banReq) return json(403, { ok:false, error: banMessage(banReq) });
     let a = accounts[email];
     if (!a) { a = accounts[email] = { email, name:'Pemain', skin:'adrian', role:'warga',
       created_at:new Date().toISOString(), updated_at:new Date().toISOString(), sessions:[] }; }
@@ -157,17 +161,20 @@ async function handleAuth(req, res, url, json) {
     const code = String(crypto.randomInt(100000, 1000000));
     a.code_hash = sha(email + ':' + code); a.code_exp = Date.now() + 10*60*1000;
     a.code_attempts = 0; a.code_sent_at = Date.now(); saveAccounts();
-    if (!await sendCodeEmail(email, code)) {
+    const allowDev = devCodeAllowed(req);
+    if (!await sendCodeEmail(email, code, allowDev)) {
       a.code_hash = null; saveAccounts();
       return json(503, { ok:false, error:'Pengiriman email belum dikonfigurasi di server. Kamu tetap bisa main sebagai guest.' });
     }
     const out = { ok:true, message:'Kode verifikasi dikirim ke email kamu. Berlaku 10 menit.' };
-    if (process.env.AUTH_DEV_CODE === '1') out.dev_code = code;
+    if (allowDev) out.dev_code = code;
     return json(200, out);
   });
   if (url.pathname === '/auth/verify' && req.method === 'POST') return readJson(req, b => {
     if (!b) return json(400, { ok:false, error:'JSON tidak valid' });
     const email = normEmail(b.email), code = String(b.code || '').trim();
+    const banVer = findBan(email, '');
+    if (banVer) return json(403, { ok:false, error: banMessage(banVer) });
     const a = accounts[email];
     if (!a || !a.code_hash || a.code_exp < Date.now()) return json(400, { ok:false, error:'Kode kedaluwarsa. Minta kode baru.' });
     if ((a.code_attempts || 0) >= 5) return json(429, { ok:false, error:'Terlalu banyak percobaan. Minta kode baru.' });
@@ -203,10 +210,81 @@ async function handleAuth(req, res, url, json) {
   return json(404, { ok:false, error:'Endpoint auth tidak ditemukan' });
 }
 
+
+// ---------- Panel dev live + ban cheater (v1.7.1) ----------
+// Ardian (dev) melihat pemain aktif real-time dan bisa kick/ban dari
+// dev-control.html. Semua endpoint /admin/* wajib ADMIN_TOKEN (Bearer).
+// Ban mengikat AKUN (email) + DEVICE ID persisten dari APK/web, jadi ganti
+// nama/room tidak lolos. Kunci disimpan sebagai hash; daftar ban hanya
+// menampilkan label + email tersamar. File runtime ephemeral di Railway:
+// ban bertahan selama container hidup (sama seperti akun/config runtime).
+const BANS_FILE = process.env.BANS_FILE || path.join(__dirname, 'bans.runtime.json');
+let bans = [];
+try { const b = JSON.parse(fs.readFileSync(BANS_FILE, 'utf8')); if (Array.isArray(b)) bans = b; } catch (_) {}
+function saveBans() { try { fs.writeFileSync(BANS_FILE, JSON.stringify(bans)); } catch (_) {} }
+const banKeyHash = (kind, key) => sha('ban:' + kind + ':' + String(key).toLowerCase());
+function activeBans() {
+  const now = Date.now();
+  const before = bans.length;
+  bans = bans.filter(b => !b.until || b.until > now);
+  if (bans.length !== before) saveBans();
+  return bans;
+}
+function findBan(email, deviceId) {
+  const hashes = [];
+  if (email) hashes.push(banKeyHash('account', normEmail(email)));
+  if (deviceId) hashes.push(banKeyHash('device', deviceId));
+  if (!hashes.length) return null;
+  return activeBans().find(b => (b.keys || []).some(k => hashes.includes(k))) || null;
+}
+function maskEmail(email) {
+  const e = normEmail(email); const at = e.indexOf('@');
+  if (at < 1) return '';
+  return e.slice(0, Math.min(2, at)) + '***' + e.slice(at);
+}
+function publicBan(b) {
+  return { id: b.id, label: b.label, email_masked: b.email_masked || '', device_short: b.device_short || '',
+    kinds: b.kinds || [], reason: b.reason, created_at: b.created_at,
+    until: b.until ? new Date(b.until).toISOString() : null, permanent: !b.until };
+}
+function banMessage(b) {
+  const sampai = b && b.until ? ' sampai ' + new Date(b.until).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) + ' WIB' : ' permanen';
+  return 'Kamu diban dari multiplayer CARTEL WAR' + sampai + '. Alasan: ' + ((b && b.reason) || 'melanggar aturan') + '. Single-player tetap bisa dimainkan.';
+}
+function allPlayers() {
+  const out = [];
+  for (const [roomName, room] of rooms.entries())
+    for (const p of room.players.values()) out.push({ roomName, p });
+  return out;
+}
+function publicLivePlayer(roomName, p) {
+  const now = Date.now();
+  return { id: p.id, name: p.name, room: roomName, skin: p.skin, role: p.role,
+    account: !!p.account, email_masked: p.accountEmail ? maskEmail(p.accountEmail) : '',
+    device_short: p.deviceId ? p.deviceId.slice(0, 8) : '', has_device: !!p.deviceId,
+    city: p.pos3 ? p.pos3.city : null, hp: Math.round(p.hp3), score: p.score,
+    pos3: p.pos3 ? { x: p.pos3.x, y: p.pos3.y, z: p.pos3.z, anim: p.pos3.anim, weapon: p.pos3.weapon, veh: p.pos3.veh ? p.pos3.veh.file : null } : null,
+    joined_at: new Date(p.joinedAt).toISOString(),
+    online_seconds: Math.max(0, Math.round((now - p.joinedAt) / 1000)),
+    last_seen_seconds_ago: Math.max(0, Math.round((now - p.lastSeen) / 1000)),
+    suspect: p.suspect || {} };
+}
+function kickPlayer(p, type, message, extra) {
+  try { p.ws.send({ type, message, ...(extra || {}) }); } catch (_) {}
+  setTimeout(() => { try { p.ws.close(); } catch (_) {} }, 300);
+}
+
 // ---------- HTTP ----------
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
-  const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+  // Panel dev di GitHub Pages memanggil API admin Railway (cross-origin).
+  // Origin dibatasi; token admin tetap wajib untuk semua /admin/*.
+  const corsOrigins = ['https://ambaanas25-del.github.io', 'https://cartel-war-multiplayer-production.up.railway.app'];
+  const origin = String(req.headers.origin || '');
+  const corsOk = corsOrigins.includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  const corsHeaders = corsOk ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Vary': 'Origin' } : {};
+  if (req.method === 'OPTIONS' && url.pathname.startsWith('/admin/')) { res.writeHead(204, corsHeaders); return res.end(); }
+  const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders }); res.end(JSON.stringify(obj)); };
   if (url.pathname.startsWith('/auth/')) return handleAuth(req, res, url, json);
   if (url.pathname === '/health') {
     return json(200, { ok: true, maintenance: appConfig.maintenance, latest_version: appConfig.latest_version,
@@ -216,6 +294,76 @@ const server = http.createServer((req, res) => {
   // yang masih boleh main, status maintenance, pesan & link download.
   if (['/api/config', '/config', '/version'].includes(url.pathname) && req.method === 'GET') {
     return json(200, publicConfig());
+  }
+  if (url.pathname.startsWith('/admin/') && url.pathname !== '/admin/config') {
+    if (!process.env.ADMIN_TOKEN) return json(503, { ok: false, error: 'ADMIN_TOKEN belum diset di server' });
+    if (!adminAuthorized(req)) return json(401, { ok: false, error: 'token admin salah' });
+    if (url.pathname === '/admin/players' && req.method === 'GET') {
+      const list = allPlayers().map(({ roomName, p }) => publicLivePlayer(roomName, p));
+      return json(200, { ok: true, now: new Date().toISOString(), total: list.length,
+        rooms: [...rooms.entries()].map(([k, v]) => ({ room: k, players: v.players.size })), players: list });
+    }
+    if (url.pathname === '/admin/bans' && req.method === 'GET') {
+      return json(200, { ok: true, bans: activeBans().map(publicBan) });
+    }
+    if (['/admin/ban', '/admin/kick', '/admin/unban'].includes(url.pathname) && req.method === 'POST') {
+      return readJson(req, b => {
+        if (!b) return json(400, { ok: false, error: 'JSON tidak valid' });
+        if (url.pathname === '/admin/unban') {
+          const id = String(b.ban_id || '');
+          const before = bans.length;
+          bans = bans.filter(x => x.id !== id);
+          if (bans.length === before) return json(404, { ok: false, error: 'ban tidak ditemukan' });
+          saveBans();
+          return json(200, { ok: true, bans: activeBans().map(publicBan) });
+        }
+        const reason = sanitize(b.reason || (url.pathname === '/admin/kick' ? 'Dikeluarkan oleh developer' : 'Cheating / melanggar aturan'), 120);
+        const target = allPlayers().find(({ p }) => p.id === parseInt(b.player_id));
+        if (url.pathname === '/admin/kick') {
+          if (!target) return json(404, { ok: false, error: 'pemain tidak online' });
+          kickPlayer(target.p, 'kicked', 'Kamu dikeluarkan dari multiplayer oleh developer. Alasan: ' + reason);
+          return json(200, { ok: true, kicked: target.p.name });
+        }
+        // /admin/ban: dari pemain online (akun+device) atau manual email/device.
+        let email = normEmail(b.email || ''), deviceId = String(b.device_id || '').trim();
+        let label = sanitize(b.label || '', 32);
+        if (target) {
+          if (target.p.accountEmail) email = target.p.accountEmail;
+          if (target.p.deviceId) deviceId = target.p.deviceId;
+          label = label || target.p.name;
+        }
+        if (deviceId && !/^[A-Za-z0-9_-]{8,64}$/.test(deviceId)) return json(400, { ok: false, error: 'device_id tidak valid' });
+        if (email && !validEmail(email)) return json(400, { ok: false, error: 'email tidak valid' });
+        const minutes = Number(b.duration_minutes);
+        const until = (!Number.isFinite(minutes) || minutes <= 0) ? null
+          : Date.now() + Math.min(minutes, 60 * 24 * 365) * 60000;
+        if (!email && !deviceId) {
+          // Client lama tanpa device id & tanpa akun: hanya bisa di-kick.
+          if (target) kickPlayer(target.p, 'kicked', 'Kamu dikeluarkan oleh developer. Alasan: ' + reason);
+          return json(200, { ok: true, kicked_only: true, warning: 'Pemain guest versi lama tanpa device id hanya bisa di-kick, belum bisa diban permanen. Minta update APK terbaru.' });
+        }
+        const keys = [], kinds = [];
+        if (email) { keys.push(banKeyHash('account', email)); kinds.push('account'); }
+        if (deviceId) { keys.push(banKeyHash('device', deviceId)); kinds.push('device'); }
+        const existing = activeBans().find(x => (x.keys || []).some(k => keys.includes(k)));
+        const entry = existing || { id: crypto.randomBytes(8).toString('hex'), created_at: new Date().toISOString() };
+        Object.assign(entry, { keys: [...new Set([...(entry.keys || []), ...keys])],
+          kinds: [...new Set([...(entry.kinds || []), ...kinds])],
+          label: label || maskEmail(email) || deviceId.slice(0, 8),
+          email_masked: email ? maskEmail(email) : (entry.email_masked || ''),
+          device_short: deviceId ? deviceId.slice(0, 8) : (entry.device_short || ''),
+          reason, until });
+        if (!existing) bans.push(entry);
+        saveBans();
+        let kicked = 0;
+        for (const { p } of allPlayers()) {
+          if (findBan(p.accountEmail, p.deviceId)) { kickPlayer(p, 'banned', banMessage(entry), { until: entry.until ? new Date(entry.until).toISOString() : null, reason }); kicked++; }
+        }
+        console.log('[admin] ban', entry.label, kinds.join('+'), 'kicked=' + kicked);
+        return json(200, { ok: true, ban: publicBan(entry), kicked });
+      });
+    }
+    return json(404, { ok: false, error: 'endpoint admin tidak ditemukan' });
   }
   if (url.pathname === '/admin/config') {
     if (!process.env.ADMIN_TOKEN) return json(503, { ok: false, error: 'ADMIN_TOKEN belum diset di server' });
@@ -244,7 +392,7 @@ const server = http.createServer((req, res) => {
   const fp = path.join(__dirname, 'public', path.basename(file));
   fs.readFile(fp, (err, data) => {
     if (err) { res.writeHead(404); return res.end('Not found'); }
-    const type = fp.endsWith('.html') ? 'text/html; charset=utf-8' : fp.endsWith('.js') ? 'text/javascript' : 'text/plain';
+    const type = fp.endsWith('.html') ? 'text/html; charset=utf-8' : fp.endsWith('.js') ? 'text/javascript' : fp.endsWith('.json') ? 'application/json' : 'text/plain';
     res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
     res.end(data);
   });
@@ -331,6 +479,16 @@ server.on('upgrade', (req, socket) => {
   const roleParam = sanitize(url.searchParams.get('role') || 'warga', 16).toLowerCase();
   const role = Object.prototype.hasOwnProperty.call(ROLES, roleParam) ? roleParam : 'warga';
   const account = sessionAccount(sanitize(url.searchParams.get('token') || '', 128));
+  const deviceRaw = String(url.searchParams.get('device') || '').trim();
+  const deviceId = /^[A-Za-z0-9_-]{8,64}$/.test(deviceRaw) ? deviceRaw : '';
+  const banHit = findBan(account ? account.email : '', deviceId);
+  if (banHit) {
+    const wsBan = new WSConn(socket);
+    wsBan.send({ type: 'banned', message: banMessage(banHit), reason: banHit.reason,
+      until: banHit.until ? new Date(banHit.until).toISOString() : null });
+    setTimeout(() => { try { wsBan.close(); } catch (_) {} }, 300);
+    return;
+  }
   const finalName = account ? account.name : name;
   const finalSkin = account ? account.skin : skin;
   const finalRole = account ? account.role : role;
@@ -338,7 +496,9 @@ server.on('upgrade', (req, socket) => {
   const [sx, sy] = spawnPoint();
   const player = {
     id: nextId++, name: finalName, x: sx, y: sy, angle: 0, hp: 100, score: 0,
-    skin: finalSkin, color: SKINS[finalSkin].color, pos3: null, role: finalRole, account: !!account, hp3: 100, emote: null, emoteUntil: 0, lastHit: 0,
+    skin: finalSkin, color: SKINS[finalSkin].color, pos3: null, role: finalRole, account: !!account,
+    accountEmail: account ? account.email : '', deviceId, joinedAt: Date.now(), lastSeen: Date.now(),
+    suspect: { speed: 0, hit_rejected: 0 }, lastPos3: null, lastPosAt: 0, hp3: 100, emote: null, emoteUntil: 0, lastHit: 0,
     input: { dx: 0, dy: 0, aim: 0, shoot: false }, lastShot: 0, ws,
   };
   room.players.set(player.id, player);
@@ -348,6 +508,7 @@ server.on('upgrade', (req, socket) => {
 
   ws.onmessage = (raw) => {
     let m; try { m = JSON.parse(raw); } catch (_) { return; }
+    player.lastSeen = Date.now();
     if (m.type === 'input') {
       player.input.dx = Math.max(-1, Math.min(1, +m.dx || 0));
       player.input.dy = Math.max(-1, Math.min(1, +m.dy || 0));
@@ -371,6 +532,13 @@ server.on('upgrade', (req, socket) => {
         hp: Math.max(0, Math.min(100, +m.hp || 100)),
         weapon: Math.max(0, Math.min(4, parseInt(m.weapon) || 0)), veh,
       };
+      // Flag curiga untuk panel dev: lompat jauh saat jalan kaki (bukan kendaraan).
+      if (player.lastPos3 && player.lastPosAt && !veh && player.pos3.anim !== 'drive') {
+        const dtS = (Date.now() - player.lastPosAt) / 1000;
+        const distS = Math.hypot(player.pos3.x - player.lastPos3.x, player.pos3.z - player.lastPos3.z);
+        if (dtS > 0.05 && dtS < 5 && distS > 30 && distS / dtS > 80) player.suspect.speed++;
+      }
+      player.lastPos3 = { x: player.pos3.x, z: player.pos3.z }; player.lastPosAt = Date.now();
       // HP lokal (heal/respawn) menyelaraskan HP server, tapi tidak bisa
       // naik di tengah baku tembak lebih cepat dari heal wajar: terima apa adanya
       // hanya bila selisih besar ke atas setelah mati (respawn) atau turun (damage lokal).
@@ -416,9 +584,9 @@ server.on('upgrade', (req, socket) => {
       const now = Date.now();
       if (!target || target.id===player.id || !player.pos3 || !target.pos3) return;
       if (player.pos3.city !== target.pos3.city) return;
-      if (now - player.lastHit < w.ms) return;
+      if (now - player.lastHit < w.ms) { player.suspect.hit_rejected++; return; }
       const dist = Math.hypot(target.pos3.x-player.pos3.x, target.pos3.z-player.pos3.z);
-      if (dist > w.range + 5) return;
+      if (dist > w.range + 5) { player.suspect.hit_rejected++; return; }
       player.lastHit = now;
       const dmg = Math.min(w.dmg * (m.head ? 1.8 : 1), Math.max(1, +m.dmg || w.dmg));
       target.hp3 = Math.max(0, target.hp3 - dmg);
