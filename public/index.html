@@ -51,7 +51,6 @@
     <div class="skin-title">👑 Pilih skin karaktermu</div>
     <div id="skins" role="radiogroup" aria-label="Pilihan skin karakter"></div>
     <button id="play">▶ MAIN SEKARANG</button>
-    <p style="margin:12px 0 0"><a href="https://ambaanas25-del.github.io/cartel-war-multiplayer/promo/update-v1-6-0.html" target="_blank" rel="noopener" style="color:#f5c542">📢 Update v1.6.2: perbaikan perang faksi</a></p>
     <p style="margin-top:14px">Test 2 tab: buka halaman ini di tab kedua,<br>pakai nama beda, room yang sama.</p>
   </div>
 </div>
@@ -174,7 +173,9 @@ document.getElementById('play').onclick = () => {
   const name = document.getElementById('name').value.trim() || 'Pemain' + Math.floor(Math.random()*99);
   const room = (document.getElementById('room').value.trim() || 'san-valleria').toLowerCase();
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(`${proto}//${location.host}/ws?room=${encodeURIComponent(room)}&name=${encodeURIComponent(name)}&skin=${encodeURIComponent(selectedSkin)}`);
+  let deviceId = localStorage.getItem('cartelWarDevice');
+  if (!deviceId) { deviceId = 'web-' + Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('cartelWarDevice', deviceId); }
+  ws = new WebSocket(`${proto}//${location.host}/ws?room=${encodeURIComponent(room)}&name=${encodeURIComponent(name)}&skin=${encodeURIComponent(selectedSkin)}&device=${encodeURIComponent(deviceId)}`);
   ws.onopen = () => {
     document.getElementById('join').style.display = 'none';
     for (const id of ['hud','chatbox','hint']) document.getElementById(id).style.display = 'block';
@@ -185,6 +186,7 @@ document.getElementById('play').onclick = () => {
     const m = JSON.parse(ev.data);
     if (m.type === 'welcome') { myId = m.id; world = m.world; buildings = m.buildings; }
     else if (m.type === 'state') { players = m.players; bullets = m.bullets; updateHud(); }
+    else if (m.type === 'banned' || m.type === 'kicked') { logChat('<span class="sys">🚫 ' + esc(m.message || 'Kamu dikeluarkan dari multiplayer.') + '</span>'); alert(m.message || 'Kamu dikeluarkan dari multiplayer.'); }
     else if (m.type === 'chat') logChat(m.system ? `<span class="sys">${esc(m.text)}</span>`
       : `<b style="color:${m.color}">${esc(m.from)}:</b> ${esc(m.text)}`);
   };

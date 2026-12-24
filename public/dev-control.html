@@ -1,7 +1,7 @@
 <!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CARTEL WAR — Panel Kontrol Dev</title>
-<style>body{font-family:system-ui;background:#12060a;color:#f5e6c8;margin:0;padding:16px}h1{color:#ffd24d;font-size:22px}label{display:block;margin:10px 0 4px;font-size:14px}input,select{width:100%;padding:9px;border-radius:8px;border:1px solid #6b4a1f;background:#22101a;color:#fff;box-sizing:border-box}.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}button{background:#ffd24d;color:#22101a;border:0;padding:12px 18px;border-radius:10px;font-weight:700;margin:14px 8px 0 0}pre{background:#000;padding:14px;border-radius:10px;overflow:auto;white-space:pre-wrap}small{color:#c9a86a}</style></head>
+<style>body{font-family:system-ui;background:#12060a;color:#f5e6c8;margin:0;padding:16px}h1{color:#ffd24d;font-size:22px}label{display:block;margin:10px 0 4px;font-size:14px}input,select{width:100%;padding:9px;border-radius:8px;border:1px solid #6b4a1f;background:#22101a;color:#fff;box-sizing:border-box}.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}button{background:#ffd24d;color:#22101a;border:0;padding:12px 18px;border-radius:10px;font-weight:700;margin:14px 8px 0 0}pre{background:#000;padding:14px;border-radius:10px;overflow:auto;white-space:pre-wrap}small{color:#c9a86a}.card{background:#22101a;border:1px solid #6b4a1f;border-radius:10px;padding:10px 12px;margin:8px 0}.card button{padding:8px 12px;margin:6px 6px 0 0}.danger{background:#ff5a5a;color:#fff}.warn{background:#ffb84d}.suspect{color:#ff8a8a;font-weight:700}h2{color:#ffd24d;margin-top:28px}</style></head>
 <body><h1>👑 CARTEL WAR — Panel Kontrol Dev Jarak Jauh</h1>
 <p><small>Isi form → salin JSON → tempel ke <b>public/config.json</b> di repo GitHub
 ambaanas25-del/cartel-war-multiplayer → Commit. Pemain menerima perubahan
@@ -28,6 +28,19 @@ otomatis (polling), tanpa APK baru. Event baru wajib <b>event_id</b> baru.</smal
 <div><label>Polisi</label><select id="polisi_aktif"><option value="true">Aktif</option><option value="false">DIMATIKAN</option></select></div></div>
 <button onclick="buat()">Buat JSON</button><button onclick="salin()">📋 Salin JSON</button>
 <pre id="out"></pre>
+<h2>🟢 Pemain Aktif Live + Ban Cheater</h2>
+<p><small>Token admin = <b>ADMIN_TOKEN</b> di Railway Variables. Token hanya disimpan di sesi browser ini (sessionStorage), tidak dikirim ke mana pun selain server game. Ban mengikat akun + device, jadi ganti nama tidak lolos.</small></p>
+<label>Token admin</label><input id="admin_token" type="password" placeholder="tempel ADMIN_TOKEN dari Railway" autocomplete="off">
+<div class="row"><div><label>Alasan kick/ban</label><input id="ban_reason" value="Cheating / melanggar aturan"></div>
+<div><label>Durasi ban</label><select id="ban_minutes"><option value="10">10 menit</option><option value="60">1 jam</option><option value="1440" selected>24 jam</option><option value="10080">7 hari</option><option value="0">Permanen</option></select></div></div>
+<button onclick="muatLive()">🟢 Muat Pemain Live</button>
+<button onclick="toggleAuto()" id="auto_btn">▶ Auto-refresh 5 detik</button>
+<button onclick="muatBan()">🚫 Muat Daftar Ban</button>
+<p id="live_status"><small>Belum dimuat.</small></p>
+<div id="live_list"></div>
+<h2>🚫 Daftar Ban Aktif</h2>
+<div id="ban_list"><small>Belum dimuat.</small></div>
+
 <script>
 const num=id=>parseFloat(document.getElementById(id).value)||0;
 const int=id=>Math.round(num(id));
@@ -37,4 +50,71 @@ function buat(){const c={pengumuman:str("pengumuman"),judul_event:str("judul_eve
 document.getElementById("out").textContent=JSON.stringify(c,null,2);return c}
 function salin(){buat();navigator.clipboard.writeText(document.getElementById("out").textContent);alert("JSON tersalin! Tempel ke public/config.json di GitHub lalu Commit.")}
 buat();
+
+const API_BASE = location.hostname.endsWith('github.io') ? 'https://cartel-war-multiplayer-production.up.railway.app' : '';
+const esc = v => String(v==null?'':v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const tokenEl = document.getElementById('admin_token');
+tokenEl.value = sessionStorage.getItem('cw_admin_token') || '';
+tokenEl.addEventListener('change', () => sessionStorage.setItem('cw_admin_token', tokenEl.value.trim()));
+async function api(path, opts) {
+  const r = await fetch(API_BASE + path, { ...(opts||{}), headers: { 'Authorization': 'Bearer ' + tokenEl.value.trim(), 'Content-Type': 'application/json' } });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+const kota = ['San Valleria','Puerto Rojo','Blackridge','Santa Esperanza','Nueva Sangre'];
+async function muatLive() {
+  const st = document.getElementById('live_status'), list = document.getElementById('live_list');
+  try {
+    const d = await api('/admin/players');
+    st.innerHTML = '<small>🟢 <b>' + d.total + ' pemain online</b> • diperbarui ' + new Date(d.now).toLocaleTimeString('id-ID') + '</small>';
+    list.innerHTML = d.players.length ? d.players.map(p => {
+      const sus = (p.suspect && (p.suspect.speed || p.suspect.hit_rejected))
+        ? '<div class="suspect">⚠ Curiga: lompat/speed x' + (p.suspect.speed||0) + ', hit ditolak x' + (p.suspect.hit_rejected||0) + '</div>' : '';
+      return '<div class="card"><b>' + esc(p.name) + '</b> #' + p.id + ' • room ' + esc(p.room)
+        + (p.city != null ? ' • ' + esc(kota[p.city] || ('kota ' + p.city)) : ' • web 2D')
+        + '<br><small>' + (p.account ? '👤 Akun ' + esc(p.email_masked) : '🎮 Guest')
+        + (p.has_device ? ' • device ' + esc(p.device_short) + '…' : ' • tanpa device id (versi lama)')
+        + ' • skin ' + esc(p.skin) + ' • role ' + esc(p.role) + ' • HP ' + p.hp + ' • skor ' + p.score
+        + ' • online ' + Math.floor(p.online_seconds/60) + 'm ' + (p.online_seconds%60) + 'd'
+        + (p.pos3 ? ' • posisi (' + p.pos3.x + ', ' + p.pos3.z + ') ' + esc(p.pos3.anim) + (p.pos3.veh ? ' 🚗 ' + esc(p.pos3.veh) : '') : '')
+        + '</small>' + sus
+        + '<br><button class="warn" onclick="kickPemain(' + p.id + ')">👢 Kick</button>'
+        + '<button class="danger" onclick="banPemain(' + p.id + ',\'' + esc(p.name).replace(/'/g,'') + '\')">🚫 Ban Cheater</button></div>';
+    }).join('') : '<small>Tidak ada pemain online sekarang.</small>';
+  } catch (e) { st.innerHTML = '<small>❌ ' + esc(e.message) + ' — cek token admin & server online.</small>'; }
+}
+async function kickPemain(id) {
+  if (!confirm('Kick pemain #' + id + '?')) return;
+  try { const d = await api('/admin/kick', { method:'POST', body: JSON.stringify({ player_id:id, reason:document.getElementById('ban_reason').value }) });
+    alert('👢 ' + d.kicked + ' dikeluarkan.'); muatLive(); } catch(e) { alert('❌ ' + e.message); }
+}
+async function banPemain(id, nama) {
+  const menit = document.getElementById('ban_minutes').value;
+  if (!confirm('BAN ' + nama + ' selama ' + (menit==='0'?'PERMANEN':menit+' menit') + '? Akun + device-nya tidak bisa masuk multiplayer.')) return;
+  try { const d = await api('/admin/ban', { method:'POST', body: JSON.stringify({ player_id:id, duration_minutes:Number(menit), reason:document.getElementById('ban_reason').value }) });
+    alert(d.warning ? '⚠ ' + d.warning : '🚫 ' + d.ban.label + ' diban. ' + d.kicked + ' koneksi dikeluarkan.');
+    muatLive(); muatBan(); } catch(e) { alert('❌ ' + e.message); }
+}
+async function muatBan() {
+  const list = document.getElementById('ban_list');
+  try { const d = await api('/admin/bans');
+    list.innerHTML = d.bans.length ? d.bans.map(b => '<div class="card"><b>🚫 ' + esc(b.label) + '</b> <small>(' + esc((b.kinds||[]).join('+')) + ')</small>'
+      + '<br><small>' + esc(b.email_masked || '-') + (b.device_short ? ' • device ' + esc(b.device_short) + '…' : '')
+      + ' • alasan: ' + esc(b.reason) + ' • ' + (b.permanent ? 'PERMANEN' : 'sampai ' + new Date(b.until).toLocaleString('id-ID')) + '</small>'
+      + '<br><button onclick="unban(\'' + esc(b.id) + '\')">✅ Unban</button></div>').join('')
+      : '<small>Tidak ada ban aktif. 🎉</small>';
+  } catch(e) { list.innerHTML = '<small>❌ ' + esc(e.message) + '</small>'; }
+}
+async function unban(id) {
+  if (!confirm('Cabut ban ini?')) return;
+  try { await api('/admin/unban', { method:'POST', body: JSON.stringify({ ban_id:id }) }); muatBan(); }
+  catch(e) { alert('❌ ' + e.message); }
+}
+let autoTimer = null;
+function toggleAuto() {
+  const btn = document.getElementById('auto_btn');
+  if (autoTimer) { clearInterval(autoTimer); autoTimer = null; btn.textContent = '▶ Auto-refresh 5 detik'; }
+  else { muatLive(); autoTimer = setInterval(muatLive, 5000); btn.textContent = '⏸ Stop auto-refresh'; }
+}
 </script></body></html>
